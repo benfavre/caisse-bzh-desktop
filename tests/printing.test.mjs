@@ -48,4 +48,6 @@ test("start page setting is validated", async () => {
   assert.equal(cleanSettings({}).startPage, "caisse");
   assert.equal(cleanSettings({ startPage: "cuisine" }).startPage, "cuisine");
   assert.equal(cleanSettings({ startPage: "../evil" }).startPage, "caisse");
+  assert.equal(cleanSettings({ startPage: "controle" }).startPage, "controle", "R2: a computer at a museum entrance");
+  assert.equal(cleanSettings({ startPage: "fiscal" }).startPage, "caisse", "a shortcut is not a start page");
 });

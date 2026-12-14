@@ -6,8 +6,12 @@ Application Electron de [caisse.bzh](https://caisse.bzh) (by Inklura) : une fen�
 - **Ticket de test** (menu *Imprimante*, Ctrl+Maj+P) pour régler l'imprimante avant le service.
 - Menu *Poste* : **mode kiosque** (Ctrl+Maj+K pour en sortir), **lancement au démarrage** de l'ordinateur, **écran toujours allumé**, zoom retenu ; fenêtre retenue (et ramenée si l'écran a disparu). Raccourcis Caisse / Cuisine / Tableau de bord / Journal fiscal (Ctrl+1…4).
 - **Page au démarrage** (Caisse, Cuisine, Tableau de bord). **Reprise automatique** sur la page en cours après un plantage, une coupure ou un blocage d'une minute ; journal local (`logs/caisse-bzh.log` dans le dossier de données) et informations de diagnostic copiables (menu *Aide*).
-- **Mises à jour automatiques** (`electron-updater`, flux GitHub Releases de ce dépôt) : vérification 15 s après le lancement puis toutes les 4 h, téléchargement en arrière-plan, **installation à la fermeture**, sur demande (*Redémarrer et installer*) ou la nuit (3 h–5 h, après 30 min sans utilisation, sans fenêtre) pour un poste jamais éteint — jamais pendant un service.
-- Session conservée, navigation limitée à `caisse.bzh` et `auth.1clic.pro` (le reste s'ouvre dans le navigateur), permissions refusées (caméra, micro, localisation, notifications) sauf l'écriture dans le presse-papiers et le plein écran pour `caisse.bzh`, redirections hors domaine bloquées, rendu isolé (`contextIsolation`, `sandbox`, pas de Node).
+- **Terminal de paiement** dans *Aller à* (Ctrl+6). Renseignez l’adresse IP locale et le port Caisse-AP fournis par le mainteneur. La vérification ouvre la connexion sans envoyer de montant.
+- **Configuration ESC/POS** dans *Imprimante* (Ctrl+Maj+I). Choisissez la file Windows et utilisez *Imprimer un test*. Ctrl+Maj+P imprime le test classique via le pilote.
+- **Notifications de bureau** dans *Poste*. Activez-les pour suivre les coupures réseau, le stockage et la synchronisation. Un bouton envoie une notification de test.
+- **Hors ligne**. Ouvrez la caisse en ligne une première fois et vérifiez que le poste est prêt pour les ventes hors ligne. Le démarrage sur Caisse reprend le dernier magasin préparé. Le journal signé reste sur le poste. La fermeture demande confirmation en cas de travail en attente.
+- **Mises à jour**. L’installation manuelle ou de nuit exige un état récent de la caisse avec le service clôturé et les tickets synchronisés.
+- La navigation est limitée à caisse.bzh et à son service de connexion. Les notifications du site nécessitent un accord sur le poste. Le micro et la géolocalisation restent désactivés.
 - La page web détecte l'application via `window.caisseDesktop` et le suffixe `caisse-bzh-desktop/<version>` de l'user-agent.
 
 Même modèle de publication que [benfavre/caviard](https://github.com/benfavre/caviard).
@@ -26,6 +30,25 @@ npm test            # sécurité des URL, réglages d'impression, mises à jour
 npm start           # lance l'application (charge https://caisse.bzh)
 npm run pack        # application décompressée dans release/
 npm run dist        # installateur pour l'OS courant
+```
+
+### Windows 1.6.1
+
+L’installateur x64 est distribué directement sur [caisse.bzh](https://caisse.bzh/telecharger). Il conserve l’identité de l’application classique. Les versions classiques Windows consultent la dernière publication stable GitHub au démarrage puis toutes les quatre heures. Un installateur présent uniquement sur le site reste invisible pour ces postes.
+
+Pour une publication Windows seule, préparez un brouillon GitHub avec le même installateur NSIS que sur le site, son fichier `.blockmap` et le `latest.yml` produit par cette compilation. Conservez les manifestes Linux et macOS de la dernière publication stable avec tous leurs fichiers. Vérifiez les tailles, les empreintes SHA-512 des manifestes et les SHA-256 des fichiers téléversés avant de rendre cette version publique et de la définir comme dernière version stable. Contrôlez ensuite `releases/latest/download/latest.yml` et le téléchargement sur la version précédente. Nitro, le Microsoft Store et Inklura Caisse ont des circuits distincts.
+
+Exécutez `node scripts/verify-windows-update.mjs` après compilation, puis `node scripts/verify-windows-update.mjs --live` après publication. Comparez les deux empreintes SHA-256.
+
+Pour construire sous Linux dans un répertoire de travail isolé, utilisez `node scripts/build-win-linux.cjs`. Le script utilise le lecteur NSIS intégré à electron-builder 26.15.3 et restaure le module local après la compilation. Comparez le SHA-256 du fichier publié avec celui de la compilation.
+
+Pour vérifier les menus et le redémarrage hors ligne dans une session graphique, fournissez le service worker du site et le même profil temporaire aux deux lancements.
+
+```sh
+export SMOKE_PROFILE="$(mktemp -d)"
+export SMOKE_WORKER="$HOME/bext/sites/pos-inklura-prism/public/sw.js"
+node_modules/.bin/electron tests/workstation-smoke.mjs
+node_modules/.bin/electron tests/workstation-smoke.mjs --restart
 ```
 
 ## Publier une version

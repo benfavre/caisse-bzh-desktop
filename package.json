@@ -1,6 +1,6 @@
 {
   "name": "caisse-bzh-desktop",
-  "version": "1.3.3",
+  "version": "1.6.1",
   "private": true,
   "type": "module",
   "description": "caisse.bzh — la caisse qui suit tout votre service (application de bureau)",
@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "electron": "^44.4.5",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.15.3",
+    "js-yaml": "^4.3.2"
   }
 }

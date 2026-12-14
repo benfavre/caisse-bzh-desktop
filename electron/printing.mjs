@@ -3,10 +3,13 @@
 // With a chosen printer, tickets print SILENTLY (no dialog mid-service) on that
 // device; without one, the system print dialog is shown as in the browser.
 import { readFile, writeFile, rename } from "node:fs/promises";
+import { START_PAGES } from "./security.mjs";
 
 export const DEFAULT_SETTINGS = Object.freeze({
   printer: "",
   kiosk: false,
+  notifications: false,
+  scope: "",
   autostart: false,
   keepAwake: true,
   zoom: 1,
@@ -31,10 +34,12 @@ export function cleanSettings(raw) {
   return {
     printer: typeof r.printer === "string" ? r.printer.slice(0, 200) : "",
     kiosk: r.kiosk === true,
+    notifications: r.notifications === true,
+    scope: typeof r.scope === "string" && /^[a-z0-9_]{1,64}$/.test(r.scope) ? r.scope : "",
     autostart: r.autostart === true,
     keepAwake: r.keepAwake !== false,
     zoom: Math.round(zoom * 100) / 100,
-    startPage: ["caisse", "cuisine", "tableau"].includes(r.startPage) ? r.startPage : "caisse",
+    startPage: START_PAGES.includes(r.startPage) ? r.startPage : "caisse",
     bounds: cleanBounds(r.bounds),
     lastVersion: typeof r.lastVersion === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(r.lastVersion) ? r.lastVersion : "",
   };
