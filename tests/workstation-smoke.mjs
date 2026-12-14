@@ -1,6 +1,7 @@
 // Run with electron tests/workstation-smoke.mjs. No production session or printer.
 // Two launches with a throwaway profile exercise the actual preload and menus.
-import { app, Menu, session } from "electron";
+import { UpdateController } from "../electron/updater.mjs";
+import { app, dialog, Menu, session } from "electron";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -32,6 +33,15 @@ app.whenReady().then(() => {
 const deadline = setTimeout(() => { console.error("Timeout"); app.exit(1); }, 20000);
 const first = once(app, "browser-window-created");
 async function smoke() {
+  // Simulate a packaged build with a current release. Never call a live updater.
+  const results = [];
+  const originalDialog = dialog.showMessageBox;
+  dialog.showMessageBox = async (_window, options) => { results.push(options); return { response: 0 }; };
+  UpdateController.prototype.start = function () {
+    this.enabled = true;
+    this.updater.checkForUpdates = async () => this.updater.emit("update-not-available");
+    this.set({ phase: "current", message: "" });
+  };
   await import("../electron/main.mjs");
   const [, win] = await first;
   const wc = win.webContents;
@@ -55,6 +65,18 @@ async function smoke() {
   }
   const menu = (section, label) => Menu.getApplicationMenu()?.items.find(i => i.label === section)?.submenu.items.find(i => i.label.startsWith(label));
   for (let i=0; i<100 && !menu("Poste", "Notifications"); i++) await delay(50);
+  for (const section of ["caisse.bzh", "Aide"]) {
+    const item = menu(section, "Rechercher des mises à jour");
+    assert.ok(item?.enabled, section);
+    item.click(item, win, {});
+    for (let i=0; i<100 && !results.length; i++) await delay(20);
+    const result = results.shift();
+    assert.equal(result?.message, "caisse.bzh est à jour");
+    assert.ok(result.detail.includes(app.getVersion()));
+    assert.equal(wc.getURL(), till);
+  }
+  dialog.showMessageBox = originalDialog;
+  console.log("OK manual update checks from both native menus");
   assert.equal(await api("typeof window.caisseDesktop.hw.spoolRaw"), "function");
   assert.equal(await api("typeof window.caisseLedger.append"), "function");
   assert.equal(await api("typeof require"), "undefined");

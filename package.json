@@ -1,6 +1,6 @@
 {
   "name": "caisse-bzh-desktop",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "private": true,
   "type": "module",
   "description": "caisse.bzh — la caisse qui suit tout votre service (application de bureau)",

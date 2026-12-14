@@ -10,7 +10,7 @@ Application Electron de [caisse.bzh](https://caisse.bzh) (by Inklura) : une fen�
 - **Configuration ESC/POS** dans *Imprimante* (Ctrl+Maj+I). Choisissez la file Windows et utilisez *Imprimer un test*. Ctrl+Maj+P imprime le test classique via le pilote.
 - **Notifications de bureau** dans *Poste*. Activez-les pour suivre les coupures réseau, le stockage et la synchronisation. Un bouton envoie une notification de test.
 - **Hors ligne**. Ouvrez la caisse en ligne une première fois et vérifiez que le poste est prêt pour les ventes hors ligne. Le démarrage sur Caisse reprend le dernier magasin préparé. Le journal signé reste sur le poste. La fermeture demande confirmation en cas de travail en attente.
-- **Mises à jour**. L’installation manuelle ou de nuit exige un état récent de la caisse avec le service clôturé et les tickets synchronisés.
+- **Mises à jour**. Dans *caisse.bzh* ou *Aide*, choisissez *Rechercher des mises à jour…* pour vérifier la version installée et consulter le résultat. Cette commande laisse la caisse ouverte. L’installation manuelle ou de nuit exige un état récent de la caisse avec le service clôturé et les tickets synchronisés.
 - La navigation est limitée à caisse.bzh et à son service de connexion. Les notifications du site nécessitent un accord sur le poste. Le micro et la géolocalisation restent désactivés.
 - La page web détecte l'application via `window.caisseDesktop` et le suffixe `caisse-bzh-desktop/<version>` de l'user-agent.
 
@@ -33,7 +33,7 @@ npm run pack        # application décompressée dans release/
 npm run dist        # installateur pour l'OS courant
 ```
 
-### Windows 1.6.2
+### Windows 1.6.3
 
 L’installateur x64 est distribué directement sur [caisse.bzh](https://caisse.bzh/telecharger). Il conserve l’identité de l’application classique. Les versions classiques Windows consultent la dernière publication stable GitHub au démarrage puis toutes les quatre heures. Un installateur présent uniquement sur le site reste invisible pour ces postes.
 

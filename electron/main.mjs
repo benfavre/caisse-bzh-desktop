@@ -15,6 +15,7 @@ import { APP_ORIGIN, isInAppUrl, isAppPage, isAppWorkPage, externalUrl, isTillPa
 import { exchange as hwExchange, caps as hwCaps, TargetStore, portUse } from "./hardware.mjs";
 import { spoolRaw } from "./spooler.mjs";
 import { UpdateController, nightlyInstallDue, isNewerVersion } from "./updater.mjs";
+import { manualCheck, updateCheckItem, updateStatus } from "./update-menu.mjs";
 import { loadSettings, saveSettings, printOptions, visibleBounds, autostartDesktopEntry, DEFAULT_SETTINGS } from "./printing.mjs";
 import { createLogger } from "./log.mjs";
 import { desktopDistribution } from "./distribution.mjs";
@@ -24,6 +25,7 @@ import { createJournal } from "./journal.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
 let controller = null;
+let checkFromMenu;
 let settings = { ...DEFAULT_SETTINGS };
 let settingsFile = "";
 let retryTimer = null;
@@ -201,14 +203,8 @@ async function buildMenu() {
     await update({ printer: name });
     buildMenu();
   };
-  const updLabel =
-    distribution.store ? "Mises à jour via Microsoft Store"
-    : upd.phase === "downloading" ? "Téléchargement de la version " + (upd.version || "") + " (" + Math.round(upd.percent || 0) + " %)"
-    : upd.phase === "checking" ? "Recherche en cours…"
-    : upd.phase === "current" ? "caisse.bzh est à jour"
-    : upd.phase === "error" ? "Mise à jour indisponible — réessayer"
-    : upd.phase === "available" ? "Télécharger la version " + upd.version
-    : "Rechercher des mises à jour";
+  const checkItem = () => updateCheckItem(upd.phase, distribution.store, checkFromMenu);
+  const status = updateStatus(upd);
   const template = [
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     {
@@ -216,10 +212,12 @@ async function buildMenu() {
       submenu: [
         { label: "À propos de caisse.bzh", click: () => dialog.showMessageBox(win, { type: "info", title: "caisse.bzh", message: "caisse.bzh " + app.getVersion(), detail: "La caisse qui suit tout votre service.\nby Inklura — Fait en Bretagne\nhttps://caisse.bzh" }) },
         { type: "separator" },
-        { label: updLabel, enabled: upd.phase !== "disabled" && !["downloading", "checking", "ready", "installing"].includes(upd.phase), click: () => (upd.phase === "available" ? shell.openExternal(APP_ORIGIN + "/telecharger") : controller?.check()) },
-        {
-          label: upd.phase === "ready" ? "Redémarrer et installer la version " + upd.version : "Aucune mise à jour prête",
-          enabled: upd.phase === "ready",
+        ...(upd.phase === "available"
+          ? [{ label: "Télécharger la version " + upd.version, click: () => shell.openExternal(APP_ORIGIN + "/telecharger") }]
+          : [checkItem()]),
+        ...(status && upd.phase !== "ready" ? [{ label: status, enabled: false }] : []),
+        ...(upd.phase === "ready" ? [{
+          label: "Redémarrer et installer la version " + upd.version,
           click: async () => {
             const r = await dialog.showMessageBox(win, { type: "question", buttons: ["Redémarrer maintenant", "Plus tard"], defaultId: 1, cancelId: 1, message: "Installer la mise à jour maintenant ?", detail: "La caisse doit être synchronisée et le service clôturé." });
             if (r.response === 0) {
@@ -227,7 +225,7 @@ async function buildMenu() {
               if (result?.reason === "unsaved") dialog.showMessageBox(win, { type: "warning", message: result.message });
             }
           },
-        },
+        }] : []),
         ...(upd.phase === "disabled" && upd.message ? [{ label: upd.message, enabled: false }] : []),
         { type: "separator" },
         { role: "quit", label: "Quitter" },
@@ -323,6 +321,7 @@ async function buildMenu() {
         ...(distribution.store ? [{ label: "Essayer la démo", click: () => win?.loadURL(APP_ORIGIN + "/demo") }] : []),
         { label: "Centre d'aide", click: go("aide") },
         { label: "Guide de l'application de bureau", click: () => shell.openExternal(APP_ORIGIN + "/docs/application-de-bureau") },
+        ...(controller?.enabled ? [checkItem()] : []),
         { label: "Nouveautés de l'application", click: () => shell.openExternal(CHANGELOG_URL) },
         { label: "Nous écrire", click: () => shell.openExternal("mailto:bonjour@caisse.bzh?subject=" + encodeURIComponent("caisse.bzh " + app.getVersion()) + "&body=" + encodeURIComponent("\n\n---\n" + diagnostics())) },
         { type: "separator" },
@@ -568,6 +567,9 @@ app.whenReady().then(async () => {
   const { autoUpdater } = electronUpdater;
   autoUpdater.logger = log;
   controller = new UpdateController(autoUpdater, { ...distribution.updates, canInstall: () => updateSafe(recovery) });
+  checkFromMenu = manualCheck(controller, app.getVersion(), (options) => {
+    if (win && !win.isDestroyed()) return dialog.showMessageBox(win, options);
+  });
   let lastPhase = "";
   controller.on("state", (state) => {
     if (win && !win.isDestroyed()) win.webContents.send("updates:state", state);
