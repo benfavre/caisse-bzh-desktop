@@ -3,7 +3,7 @@
 Application Electron de [caisse.bzh](https://caisse.bzh) (by Inklura) : une fenêtre sécurisée autour de la caisse en ligne, avec ce qu'un poste de caisse attend en plus du navigateur.
 
 - **Impression silencieuse** des tickets et rapports Z sur l'imprimante choisie (menu *Imprimante*) ; sans choix, la boîte d'impression habituelle.
-- **Ticket de test** (menu *Imprimante*, Ctrl+Maj+P) pour régler l'imprimante avant le service.
+- **Ticket de démonstration complet** (menu *Imprimante*, Ctrl+Maj+P). Le modèle de boutique fonctionne hors ligne avec quatre articles fictifs, une remise, deux taux de TVA, un règlement en espèces et la monnaie rendue. Il ne consulte aucun compte et ne crée aucune vente.
 - Menu *Poste* : **mode kiosque** (Ctrl+Maj+K pour en sortir), **lancement au démarrage** de l'ordinateur, **écran toujours allumé**, zoom retenu ; fenêtre retenue (et ramenée si l'écran a disparu). Raccourcis Caisse / Cuisine / Tableau de bord / Journal fiscal (Ctrl+1…4).
 - **Page au démarrage** (Caisse, Cuisine, Tableau de bord). **Reprise automatique** sur la page en cours après un plantage, une coupure ou un blocage d'une minute ; journal local (`logs/caisse-bzh.log` dans le dossier de données) et informations de diagnostic copiables (menu *Aide*).
 - **Terminal de paiement** dans *Aller à* (Ctrl+6). Renseignez l’adresse IP locale et le port Caisse-AP fournis par le mainteneur. La vérification ouvre la connexion sans envoyer de montant.
@@ -27,12 +27,13 @@ Node 22 ou plus.
 ```sh
 npm ci
 npm test            # sécurité des URL, réglages d'impression, mises à jour
+node_modules/.bin/electron tests/demo-ticket-smoke.mjs  # Vérification du ticket 58 et 72 mm sans impression
 npm start           # lance l'application (charge https://caisse.bzh)
 npm run pack        # application décompressée dans release/
 npm run dist        # installateur pour l'OS courant
 ```
 
-### Windows 1.6.1
+### Windows 1.6.2
 
 L’installateur x64 est distribué directement sur [caisse.bzh](https://caisse.bzh/telecharger). Il conserve l’identité de l’application classique. Les versions classiques Windows consultent la dernière publication stable GitHub au démarrage puis toutes les quatre heures. Un installateur présent uniquement sur le site reste invisible pour ces postes.
 
