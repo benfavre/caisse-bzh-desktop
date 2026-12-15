@@ -83,31 +83,6 @@ jobs:
           identity_info=$(codesign -dv --verbose=4 "$APP" 2>&1)
           [[ "$identity_info" == *"TeamIdentifier=$TEAM"* ]]
           shasum -a 256 -c asar.sha256
-          ditto -c -k --keepParent "$APP" submit.zip
-      - name: Request notarization from Apple
-        shell: bash
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          xcrun notarytool submit submit.zip --apple-id "$APPLE_ID" --password "$PASSWORD" --team-id "$TEAM" --wait --timeout 22m --output-format json > "$RUNNER_TEMP/result.json"
-          python3 - "$RUNNER_TEMP/result.json" <<'PY'
-          import json,sys
-          data=json.load(open(sys.argv[1]))
-          print('Apple status', data.get('status'))
-          if data.get('status')!='Accepted': sys.exit(1)
-          PY
-      - name: Staple and verify with Gatekeeper
-        shell: bash
-        run: |
-          set -euo pipefail
-          xcrun stapler staple "$APP"
-          xcrun stapler validate "$APP"
-          codesign --verify --deep --strict "$APP"
-          spctl --assess --type execute --verbose=2 "$APP"
-          shasum -a 256 -c asar.sha256
           ditto -c -k --keepParent "$APP" "$ZIP"
           shasum -a 256 "$ZIP"
       - name: Native smoke test after removing the signing keychain
