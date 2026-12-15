@@ -1,0 +1,128 @@
+name: Sign two pinned Inklura Browser 0.4.0 builds
+on:
+  push:
+    branches: [inklura-browser-sign-040-20261215]
+    paths: [.github/workflows/inklura-browser-once.yml]
+permissions: {}
+jobs:
+  mac:
+    if: github.repository == 'benfavre/caisse-bzh-desktop' && github.actor == 'benfavre' && github.run_attempt == 1
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+            sha: 9a73caf17cf9e4929c5a490d25b517c1a833944ff3ffe862a9c6486fa977a679
+          - arch: x64
+            os: macos-15-intel
+            sha: 02943c0c9a416900f6c569550d4bbfabf358f57a2ecfde2cc94560430f8385b8
+    runs-on: ${{ matrix.os }}
+    env:
+      APP: Inklura Browser.app
+      ZIP: Inklura-Browser-0.4.0-macOS-${{ matrix.arch }}.zip
+    steps:
+      - name: Fetch and verify the exact approved archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' -fsS --retry 2 -o test.zip "https://updates.inklura.fr/browser/downloads/testing/0.4.0/$ZIP"
+          echo "${{ matrix.sha }}  test.zip" | shasum -a 256 -c -
+          ditto -x -k test.zip .
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = fr.inklura.browser
+          test "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = 0.4.0
+          test "$(lipo -archs "$APP/Contents/MacOS/Inklura Browser")" = "$(uname -m)"
+          shasum -a 256 "$APP/Contents/Resources/app.asar" > asar.sha256
+          python3 - <<'PYTHON'
+          import plistlib
+          entitlements={'com.apple.security.cs.allow-jit': True}
+          with open('helper.plist','wb') as f: plistlib.dump(entitlements, f)
+          for item in ('audio-input','camera','print'):
+              entitlements['com.apple.security.device.'+item]=True
+          with open('main.plist','wb') as f: plistlib.dump(entitlements, f)
+          PYTHON
+          plutil -p main.plist
+      - name: Apply Developer ID signatures in an ephemeral keychain
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          kc="$RUNNER_TEMP/inklura.keychain-db"
+          cert="$RUNNER_TEMP/inklura.p12"
+          pass="$(openssl rand -hex 32)"
+          trap 'rm -f "$cert"; security delete-keychain "$kc" >/dev/null 2>&1 || true' EXIT
+          test "$TEAM" = D64Q94V632
+          printf '%s' "$CSC_LINK" | base64 -D > "$cert"
+          unset CSC_LINK
+          security create-keychain -p "$pass" "$kc"
+          security set-keychain-settings -lut 900 "$kc"
+          security unlock-keychain -p "$pass" "$kc"
+          security list-keychains -d user -s "$kc" "$HOME/Library/Keychains/login.keychain-db"
+          security import "$cert" -k "$kc" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign >/dev/null
+          unset CSC_KEY_PASSWORD
+          rm -f "$cert"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$kc" >/dev/null
+          ident=$(security find-identity -v -p codesigning "$kc" | awk -v team="($TEAM)" '/Developer ID Application:/ && index($0,team){print $2}')
+          [[ "$ident" =~ ^[0-9A-Fa-f]{40}$ ]]
+          sign() { /usr/bin/codesign --force --keychain "$kc" --timestamp --options runtime --sign "$ident" "$@"; }
+          fw="$APP/Contents/Frameworks"
+          for file in "$fw"/Electron\ Framework.framework/Versions/A/Libraries/*.dylib \
+            "$fw"/Electron\ Framework.framework/Versions/A/Helpers/* \
+            "$fw"/Squirrel.framework/Versions/A/Resources/ShipIt; do
+            sign "$file"
+          done
+          for framework in "$fw"/*.framework; do sign "$framework"; done
+          for helper in "$fw"/*.app; do sign --entitlements helper.plist "$helper"; done
+          sign --entitlements main.plist "$APP"
+          codesign --verify --strict --deep --verbose=2 "$APP"
+          identity_info=$(codesign -dv --verbose=4 "$APP" 2>&1)
+          [[ "$identity_info" == *"TeamIdentifier=$TEAM"* ]]
+          shasum -a 256 -c asar.sha256
+          ditto -c -k --keepParent "$APP" submit.zip
+      - name: Request notarization from Apple
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          xcrun notarytool submit submit.zip --apple-id "$APPLE_ID" --password "$PASSWORD" --team-id "$TEAM" --wait --timeout 22m --output-format json > "$RUNNER_TEMP/result.json"
+          python3 - "$RUNNER_TEMP/result.json" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          print('Apple status', data.get('status'))
+          if data.get('status')!='Accepted': sys.exit(1)
+          PY
+      - name: Staple and verify with Gatekeeper
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          codesign --verify --deep --strict "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+          shasum -a 256 -c asar.sha256
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          shasum -a 256 "$ZIP"
+      - name: Native smoke test after removing the signing keychain
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$APP/Contents/MacOS/Inklura Browser" > launch.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          sleep 15
+          kill -0 "$pid"
+          pgrep -P "$pid" -f 'Helper \(Renderer\)' >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-macOS-${{ matrix.arch }}
+          path: Inklura-Browser-0.4.0-macOS-*.zip
+          if-no-files-found: error
+          retention-days: 7
