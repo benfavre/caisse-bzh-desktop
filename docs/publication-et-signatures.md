@@ -11,7 +11,7 @@
 | macOS | Version **1.3.3 publiée**, DMG/ZIP Intel et Apple Silicon signés Developer ID et notarisés. Adhésion Apple renouvelée. | Continuer les releases avec les secrets Actions existants. |
 | Windows, téléchargement direct | Installateur NSIS x64 **1.3.3 publié**, toujours non signé. | Signature commerciale bloquée par la vérification Azure/AU10TIX ; voir ci-dessous. |
 | Windows, Microsoft Store | AppX de préparation **1.3.3.0**, installation et lancement vérifiés ; fiche française préparée. Courriel et entreprise validés. | Association à l'entreprise en cours d'examen, identité Store définitive, confidentialité, captures, essais et certification. |
-| Android | APK **1.0.0** disponible ; AAB construit et validé ; nouveau compte Google Play payé et accès administrateur accepté. | Vérification Google encore en attente lors du dernier contrôle, puis création et soumission de l'application. |
+| Android | **Production Google Play & piste interne (16 déc. 2026)** : **3.2.13** (`versionCode 46`, `targetSdk 36`, PRISM Native / Perry full-AOT `--merchant`, edit `01173136645556660618`, SHA-256 `d097e12a1536fdb55f910287555bf17da59b5ee1ccc81b639da4ae4b02df06db`, `completed`). **NitroUI (`2.3.0 / vc6`) entièrement retiré** (dépôt `benfavre/caisse-nitro` archivé, toutes pistes Play sur PRISM Native `3.2.13`). Mode hors-ligne complet & démarrage instantané : **démarrage à froid SWR chiffré AES-256-GCM** (`TotalTime 268–277 ms`, fonctionnel en mode avion avec reconnexion automatique), **cache disque chiffré 24 h des modules back-office** (Stock 232 réf. vérifié hors-ligne), **pré-cache disque des photos catalogue**, **recherche incrémentale canonique** (`pos-terminal.js`), et **journal hors-ligne SQLite WAL `synchronous=FULL` signé par clé matérielle ECDSA P-256 (`AndroidKeyStore`, `OfflineLedger.java`)** avec bail 72 h automatique (`/api/offline/lease`, vérifié en direct sur P50T : `Poste B5`, valide jusqu’au `2026-12-19 16:59 UTC`), règles boutique (`/api/offline/rules`), garde anti-double-débit TPE (`payment_intents`), tickets provisoires ESC/POS (`H-<code>-000001`) et réconciliation ordonnée (`/api/offline/sync`) + splash Skia `680 ms` + morphing `320 ms` (`PRs #644`–`#662` fusionnées sur `benfavre/bext` `master`, `0c43fbb550`). | Vérifications matérielles physiques (imprimante ESC/POS USB/BT/TCP 9100, TPE Concert TCP 8888, scan/étiquettes). |
 | iOS | Compte Apple actif, identifiant `bzh.caisse.ios`, certificat Apple Distribution et profil App Store créés. | Aucun projet iOS natif trouvé, aucune IPA ni application App Store Connect créée. Il faut encore réaliser le client et sa publication. |
 
 La [release bureau v1.3.3](https://github.com/benfavre/caisse-bzh-desktop/releases/tag/v1.3.3) et la [page de téléchargement](https://caisse.bzh/telecharger) sont en ligne. Les changements Store présents sur `main` ne constituent pas une nouvelle release bureau publiée.
@@ -125,21 +125,28 @@ L'équipe Apple existante est **D64Q94V632**, Benjamin Favre, compte `ben@webdes
 
 ## Reprendre Android / Google Play
 
-Le nouveau compte organisation Google Play a été payé. Son propriétaire permanent est **`benfavre@gmail.com`** ; **`ben@webdesign29.net`** a accepté l'accès administrateur avec toutes les permissions. L'association du site `webdesign29.net` a été approuvée dans Search Console. Lors du dernier contrôle, la vérification de l'organisation/identité restait en attente et **Create app** était désactivé ; la vérification du téléphone doit suivre l'approbation.
+### État au 16 décembre 2026
 
-Reprendre dans [Google Play Console](https://play.google.com/console/) avec ce compte existant. Après validation et vérification du téléphone, créer l'application, configurer Play App Signing en préservant la continuité de la clé Android existante, puis compléter confidentialité, fiche et tests avant soumission. Aucune application Play ni inscription à Play App Signing n'est encore créée.
+L'application **`bzh.caisse.android`** (compte organisation `5548451975195315659`, app Play Console `4972914708497569554`) est publiée sur Google Play :
 
-Le projet Android est sur le serveur, sous `/home/infra-sj278/bext/sites/pos-inklura-prism/android` : paquet **`bzh.caisse.android`**, version **1.0.0**, code **2**, min SDK **30**, cible **36**, SDK Epson **2.37.1**. L'[APK de téléchargement direct](https://caisse.bzh/downloads/caisse-bzh-android-1.0.0.apk) a été vérifié avec la signature de la clé d'origine.
-
-L'AAB local a passé la validation et les six tests unitaires Android :
+- **Piste Production & Piste Interne** : **`3.2.13`** (`versionCode 46`, PRISM Native / Perry full-AOT `--merchant`, `completed`, 100 % rollout, edit `01173136645556660618`), publiée le **16 décembre 2026** depuis `benfavre/bext` `master` (`0c43fbb550`, PRs `#644`–`#662`, suivi [benfavre/bext#641](https://github.com/benfavre/bext/issues/641)). **NitroUI (`2.3.0 / vc6`) entièrement retiré** et dépôt `benfavre/caisse-nitro` archivé.
+- **AAB signé de production** (construit sur `pc1`, validé avec `bundletool 1.18.1` et `jarsigner -verify`, clé `caisse-android` SHA-256 `D1:4C:44:A3:...`) :
 
 ```text
-release/mobile/caisse-bzh-android-1.0.0.aab
-Taille : 5343867 octets
-SHA-256 : 82bcddb654ba19894bc085a3506ed1a0ddb4a3b069f37c058931c00ce61f0016
+/home/pc1/dev/prism-native-runs/play-release-3.2.13-vc46/PRISM-signed.aab
+Paquet : bzh.caisse.android — versionName 3.2.13 — versionCode 46 — minSdk 29 — targetSdk 36 — arm64-v8a
+SHA-256 : d097e12a1536fdb55f910287555bf17da59b5ee1ccc81b639da4ae4b02df06db
 ```
 
-Il n'est pas soumis au Play Store. La sauvegarde chiffrée du keystore est hors Git dans le dossier privé ; conserver cette clé pour les prochaines versions.
+- **Pages store vérifiées le 16 déc. 2026** : `https://caisse.bzh/confidentialite` (HTTP 200) et `https://caisse.bzh/demo` (HTTP 303 posant les cookies de session démo vers `/app/pos`).
+- **Reste à vérifier sur matériel physique** :
+  1. Imprimante thermique ESC/POS (USB, Bluetooth, TCP 9100 en 58/80 mm), TPE Concert LAN (TCP 8888 : accepté, refusé, déconnexion), scan code-barres et étiquettes TSPL.
+
+### Historique initial (3 octobre 2026)
+
+Le nouveau compte organisation Google Play a été payé. Son propriétaire permanent est **`benfavre@gmail.com`** ; **`ben@webdesign29.net`** a accepté l'accès administrateur avec toutes les permissions. L'association du site `webdesign29.net` a été approuvée dans Search Console.
+
+Le projet Android initial (`1.0.0`, code `2`, SDK Epson `2.37.1`) se trouvait sur le serveur sous `/home/infra-sj278/bext/sites/pos-inklura-prism/android`. La sauvegarde chiffrée du keystore (`caisse-android`) est hors Git dans le dossier privé ; cette clé d'upload est conservée pour toutes les versions (`2`, `4`, `5`, `6`, `23`).
 
 ## Reprendre iOS
 
