@@ -1,48 +1,35 @@
-// caisse.bzh desktop — electron-builder config (same release model as benfavre/caviard:
-// GitHub Releases feed read by electron-updater; Windows NSIS, macOS DMG/ZIP, Linux AppImage).
-// GitHub exposes absent optional secrets as empty strings; drop them so the builder
-// doesn't treat an empty certificate link as a path.
-for (const name of ["CSC_LINK", "WIN_CSC_LINK"]) {
-  if (!process.env[name]?.trim()) delete process.env[name];
-}
-const requireMacSigning = process.env.REQUIRE_MAC_SIGNING === "true";
-if (requireMacSigning) {
-  for (const name of ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"]) {
-    if (!process.env[name]?.trim()) throw new Error(`Missing macOS release credential: ${name}`);
-  }
-}
+// Direct distribution only. Partner Center signs Store packages separately.
+const base = require("./electron-builder.base.cjs");
+const profile = process.env.WINDOWS_SIGNING_PROFILE?.trim();
+const publisher = process.env.WINDOWS_SIGNING_PUBLISHER?.trim();
+module.exports = base;
 
-module.exports = {
-  appId: "bzh.caisse.desktop",
-  productName: "caisse.bzh",
-  executableName: "caisse-bzh",
-  directories: { output: "release", buildResources: "build" },
-  files: ["electron/**/*", "build/icon.png", "package.json", "!**/*.map"],
-  extraResources: [{ from: "aot", to: "aot" }],
-  asar: true,
-  npmRebuild: false,
-  extraMetadata: { macAutoUpdates: !!process.env.CSC_LINK },
-  artifactName: "caisse-bzh-${version}-${os}-${arch}.${ext}",
-  publish: [{ provider: "github", owner: "benfavre", repo: "caisse-bzh-desktop", releaseType: "draft" }],
-  electronUpdaterCompatibility: ">=2.16",
-  linux: { target: ["AppImage"], category: "Office", icon: "build/icon.png", executableName: "caisse-bzh" },
-  win: { target: ["nsis"], icon: "build/icon.png", executableName: "caisse.bzh" },
-  nsis: {
-    oneClick: false,
-    perMachine: false,
-    allowToChangeInstallationDirectory: true,
-    deleteAppDataOnUninstall: false,
-    shortcutName: "caisse.bzh",
-  },
-  mac: {
-    forceCodeSigning: requireMacSigning || !!process.env.CSC_LINK,
-    target: ["dmg", "zip"],
-    category: "public.app-category.business",
-    icon: "build/icon.png",
-    identity: process.env.CSC_LINK ? undefined : "-",
-    notarize: !!(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID),
-    hardenedRuntime: !!process.env.CSC_LINK,
-    entitlements: "build/entitlements.mac.plist",
-    entitlementsInherit: "build/entitlements.mac.plist",
-  },
-};
+if (profile || publisher) {
+  if (!profile || !publisher || !/^CN=.+/i.test(publisher) || /[\r\n]/.test(publisher)) {
+    throw new Error("Provide WINDOWS_SIGNING_PROFILE and the full WINDOWS_SIGNING_PUBLISHER certificate subject.");
+  }
+  if (process.env.WIN_CSC_LINK) throw new Error("Choose either Azure Artifact Signing or WIN_CSC_LINK.");
+  if (process.env.GITHUB_ACTIONS === "true") {
+    for (const name of ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"]) {
+      if (!process.env[name]?.trim()) throw new Error("Missing Windows signing credential: " + name);
+    }
+  }
+  module.exports = {
+    ...base,
+    afterPack: require("./scripts/windows-worker-manifest.cjs"),
+    win: {
+      ...base.win,
+      forceCodeSigning: true,
+      verifyUpdateCodeSignature: true,
+      azureSignOptions: {
+        endpoint: "https://neu.codesigning.azure.net",
+        codeSigningAccountName: "webdesign29-signing",
+        certificateProfileName: profile,
+        publisherName: publisher,
+        fileDigest: "SHA256",
+        timestampRfc3161: "http://timestamp.acs.microsoft.com",
+        timestampDigest: "SHA256",
+      },
+    },
+  };
+}

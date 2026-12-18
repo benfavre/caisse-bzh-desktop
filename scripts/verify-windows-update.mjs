@@ -19,6 +19,10 @@ async function asset(file) {
   assert.equal(response.status, 200, file);
   return Buffer.from(await response.arrayBuffer());
 }
+if (!live && process.env.WINDOWS_SIGNING_PUBLISHER) {
+  const update = load((await asset("win-unpacked/resources/app-update.yml")).toString());
+  assert.deepEqual(update.publisherName, [process.env.WINDOWS_SIGNING_PUBLISHER.trim()], "Updater must verify the signing publisher");
+}
 const manifest = load((await asset("latest.yml")).toString());
 const installer = "caisse-bzh-" + version + "-win-x64.exe";
 assert.equal(manifest.version, version);
