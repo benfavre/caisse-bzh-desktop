@@ -1,0 +1,53 @@
+// aot-preload.cjs — Sandboxed bridge for the Pure AOT desktop renderer.
+// No Node APIs or credentials ever touch the renderer.
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("prismAot", Object.freeze({
+  boot: (viewport) => ipcRenderer.invoke("aot:boot", viewport),
+  resize: (viewport) => ipcRenderer.invoke("aot:resize", viewport),
+  event: (ev) => ipcRenderer.invoke("aot:event", ev),
+  action: (index, value) => ipcRenderer.invoke("aot:action", { index, value }),
+  barcode: (code) => ipcRenderer.invoke("aot:barcode", String(code || "")),
+  back: () => ipcRenderer.invoke("aot:back"),
+  merchantStatus: () => ipcRenderer.invoke("merchant:status"),
+  merchantLogin: (email, password) => ipcRenderer.invoke("merchant:login", { email, password }),
+  merchantSwitchShop: (shopId) => ipcRenderer.invoke("merchant:switch-shop", String(shopId || "")),
+  merchantSwitchPin: (pin) => ipcRenderer.invoke("merchant:switch-pin", String(pin || "")),
+  merchantSignOut: () => ipcRenderer.invoke("merchant:sign-out"),
+  merchantRefresh: () => ipcRenderer.invoke("merchant:refresh"),
+  tpeGet: () => ipcRenderer.invoke("tpe:get"),
+  tpeSave: (cfg) => ipcRenderer.invoke("tpe:save", cfg),
+  tpeSimulate: (cents, outcome) => ipcRenderer.invoke("tpe:simulate", { cents, outcome }),
+  openPreferences: (tab) => ipcRenderer.invoke("desktop:open-preferences", tab),
+  remoteSupportStart: (allowControl) => ipcRenderer.invoke("rs:start", !!allowControl),
+  remoteSupportStop: () => ipcRenderer.invoke("rs:stop"),
+  remoteSupportToggleControl: (allow) => ipcRenderer.invoke("rs:control", !!allow),
+  remoteSupportSetMasked: (masked) => ipcRenderer.send("rs:masked", !!masked),
+  remoteSupportSignal: (msg) => ipcRenderer.send("rs:rtc-signal", msg),
+  remoteSupportMediaSource: () => ipcRenderer.invoke("rs:media-source"),
+  onFrame: (cb) => {
+    const fn = (_e, frame) => cb(frame);
+    ipcRenderer.on("aot:frame", fn);
+    return () => ipcRenderer.removeListener("aot:frame", fn);
+  },
+  onToast: (cb) => {
+    const fn = (_e, msg) => cb(msg);
+    ipcRenderer.on("aot:toast", fn);
+    return () => ipcRenderer.removeListener("aot:toast", fn);
+  },
+  onModal: (cb) => {
+    const fn = (_e, modal) => cb(modal);
+    ipcRenderer.on("aot:modal", fn);
+    return () => ipcRenderer.removeListener("aot:modal", fn);
+  },
+  onRemoteState: (cb) => {
+    const fn = (_e, state) => cb(state);
+    ipcRenderer.on("rs:state", fn);
+    return () => ipcRenderer.removeListener("rs:state", fn);
+  },
+  onRemoteOverlay: (cb) => {
+    const fn = (_e, ev) => cb(ev);
+    ipcRenderer.on("rs:overlay", fn);
+    return () => ipcRenderer.removeListener("rs:overlay", fn);
+  },
+}));
