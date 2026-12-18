@@ -1,4 +1,5 @@
 node_modules/
 release/
+aot/
 *.log
 .DS_Store

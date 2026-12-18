@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' aot-asset: data:; img-src 'self' aot-asset: data: https://caisse.bzh; font-src 'self' aot-asset: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' mediastream: blob:;">
+  <title>caisse.bzh</title>
+  <link rel="stylesheet" href="./aot-app.css">
+</head>
+<body>
+  <div id="rs-banner" class="rs-banner hidden" role="status" aria-live="polite">
+    <div class="rs-banner-left">
+      <span class="rs-dot"></span>
+      <span id="rs-banner-text">Assistance à distance active</span>
+    </div>
+    <div class="rs-banner-actions">
+      <button id="rs-banner-toggle" type="button" class="rs-btn rs-btn-ghost">Voir uniquement</button>
+      <button id="rs-banner-stop" type="button" class="rs-btn rs-btn-stop">Arrêter le partage</button>
+    </div>
+  </div>
+  <div id="splash" class="splash" aria-label="Chargement de caisse.bzh">
+    <div class="splash-card">
+      <div class="splash-mark">caisse.bzh</div>
+      <div class="splash-sub">Moteur natif AOT · Démarrage instantané</div>
+      <div class="splash-bar"><div class="splash-bar-fill"></div></div>
+    </div>
+  </div>
+  <div id="app" class="app-root"></div>
+  <div id="host-modal" class="host-modal hidden" role="dialog" aria-modal="true"></div>
+  <canvas id="rs-canvas" class="rs-canvas hidden"></canvas>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="./aot-renderer.js"></script>
+</body>
+</html>

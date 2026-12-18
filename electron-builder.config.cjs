@@ -18,6 +18,7 @@ module.exports = {
   executableName: "caisse-bzh",
   directories: { output: "release", buildResources: "build" },
   files: ["electron/**/*", "build/icon.png", "package.json", "!**/*.map"],
+  extraResources: [{ from: "aot", to: "aot" }],
   asar: true,
   npmRebuild: false,
   extraMetadata: { macAutoUpdates: !!process.env.CSC_LINK },

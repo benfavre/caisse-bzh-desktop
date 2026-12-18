@@ -19,16 +19,33 @@ jobs:
             flags: --win --x64
           - os: macos-latest
             platform: macos
-            flags: --mac --x64 --arm64
+            flags: --mac --arm64
+          - os: macos-15-intel
+            platform: macos-x64
+            flags: --mac --x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout benfavre/bext for PRISM Perry AOT compilation
+        uses: actions/checkout@v4
+        with:
+          repository: benfavre/bext
+          path: .bext
+          token: ${{ secrets.BEXT_REPO_TOKEN || github.token }}
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
+      - name: Install PRISM Native adapter dependencies
+        working-directory: .bext/tools/prism-native-adapter
+        run: bun install --frozen-lockfile
+      - name: Compile Perry AOT native worker for ${{ matrix.platform }}
+        env:
+          BEXT_ROOT: ${{ github.workspace }}/.bext
+        run: npm run build:aot
       - run: npm test
       - name: Build installers and update manifests
         run: npm run dist -- ${{ matrix.flags }}
@@ -54,7 +71,7 @@ jobs:
           fi
           shopt -s nullglob
           apps=(release/mac*/*.app)
-          [[ ${#apps[@]} -eq 2 ]]
+          [[ ${#apps[@]} -ge 1 ]]
           for app in "${apps[@]}"; do
             codesign --verify --deep --strict --verbose=2 "$app"
             signature="$(codesign --display --verbose=4 "$app" 2>&1)"
