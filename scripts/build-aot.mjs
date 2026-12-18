@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -132,9 +132,18 @@ const siteDir = path.join(bextRoot, "sites/pos-inklura-prism");
 rmSync(outDir, { recursive: true, force: true });
 console.log(`[build:aot] Compiling caisse.bzh Perry AOT worker into ${outDir}...`);
 const bunBin = process.platform === "win32" ? "bun.exe" : "bun";
-// The large generated checkout functions need more than the default Darwin
-// x86_64 main-thread stack. Reserve virtual address space at link time.
 const intelMac = process.platform === "darwin" && process.arch === "x64";
+const env = { ...process.env, PERRY_BIN: perryBin, PERRY_TARGET_CPU: "generic" };
+if (windowsRuntime) env.PERRY_RUNTIME_DIR = windowsRuntime;
+if (intelMac && PERRY_VERSION === "0.5.1665") {
+  // Perry splits additional link arguments on whitespace.
+  const scratch = mkdtempSync("/tmp/caisse-unwind-");
+  process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+  const shim = path.join(scratch, "perry-intel-unwind.o");
+  execFileSync("xcrun", ["clang", "-arch", "x86_64", "-O2", "-c",
+    path.join(root, "scripts/perry-intel-unwind.c"), "-o", shim], { stdio: "inherit" });
+  env.PERRY_EXTRA_LINK_ARGS = [env.PERRY_EXTRA_LINK_ARGS, shim].filter(Boolean).join(" ");
+}
 const stdout = execFileSync(
   bunBin,
   [
@@ -149,10 +158,7 @@ const stdout = execFileSync(
   ],
   {
     cwd: adapterDir,
-    env: { ...process.env, PERRY_BIN: perryBin, PERRY_TARGET_CPU: "generic",
-      ...(windowsRuntime ? { PERRY_RUNTIME_DIR: windowsRuntime } : {}),
-      ...(intelMac ? { PERRY_EXTRA_LINK_ARGS: [process.env.PERRY_EXTRA_LINK_ARGS, "-Wl,-stack_size,0x4000000"].filter(Boolean).join(" ") } : {}),
-    },
+    env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 16 * 1024 * 1024,

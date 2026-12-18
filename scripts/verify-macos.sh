@@ -23,7 +23,7 @@ check_app() {
   worker="$app/Contents/Resources/aot/prism-worker"
   [[ -x "$binary" && -x "$worker" && -s "$app/Contents/Resources/aot/caisse.json" ]]
   for executable in "$binary" "$worker"; do
-    lipo -verify_arch "$arch" "$executable"
+    lipo "$executable" -verify_arch "$arch"
     codesign --verify --strict --verbose=2 "$executable"
     signature="$(codesign --display --verbose=4 "$executable" 2>&1)"
     [[ "$signature" == *"Authority=Developer ID Application:"* ]]
