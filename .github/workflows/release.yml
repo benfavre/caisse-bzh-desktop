@@ -28,15 +28,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Checkout benfavre/bext for PRISM Perry AOT compilation
-        uses: actions/checkout@v4
-        with:
-          repository: benfavre/bext
-          path: .bext
-          fetch-depth: 1
-          ssh-key: ${{ secrets.BEXT_DEPLOY_KEY }}
-          sparse-checkout: |
-            tools/prism-native-adapter
-            sites/pos-inklura-prism
+        shell: bash
+        env:
+          BEXT_DEPLOY_KEY: ${{ secrets.BEXT_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_DIR="$(mktemp -d)"
+          trap 'rm -rf "$KEY_DIR"' EXIT
+          KEY_FILE="$KEY_DIR/id_bext"
+          KNOWN_HOSTS="$KEY_DIR/known_hosts"
+          printf '%s\n' "$BEXT_DEPLOY_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          ssh-keyscan -t ed25519 github.com > "$KNOWN_HOSTS" 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i \"$KEY_FILE\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\"$KNOWN_HOSTS\""
+          git -c core.protectNTFS=false clone --depth=1 --filter=blob:none --no-checkout git@github.com:benfavre/bext.git .bext
+          git -C .bext -c core.protectNTFS=false sparse-checkout init --cone
+          git -C .bext -c core.protectNTFS=false sparse-checkout set tools/prism-native-adapter sites/pos-inklura-prism sites/shared
+          git -C .bext -c core.protectNTFS=false checkout --force HEAD
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
