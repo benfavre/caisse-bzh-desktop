@@ -690,6 +690,7 @@
     const active = document.activeElement;
     const sensitive = !!(active && active.tagName === "INPUT" && active.type === "password") ||
       (!modalEl.classList.contains("hidden") && modalEl.dataset.sensitive === "1");
+    for (const track of rtcStream?.getVideoTracks() || []) track.enabled = !sensitive;
     api.remoteSupportSetMasked(sensitive);
   }
   document.addEventListener("focusin", updatePrivacyMask);
@@ -792,12 +793,64 @@
     onMount?.(modalEl.querySelector(".host-card"));
   }
 
+  const statusButton = document.getElementById("register-status") || document.createElement("button");
+  if (!statusButton.isConnected) {
+    statusButton.id = "register-status";
+    statusButton.className = "hidden";
+    statusButton.setAttribute("aria-live", "polite");
+    document.body.appendChild(statusButton);
+  }
+  statusButton.onclick = () => openMerchantModal();
+  async function refreshIndicator() {
+    try {
+      const st = await api.merchantStatus();
+      const reviews = st.payments?.length || 0;
+      const text = [
+        st.offline || navigator.onLine === false ? "Hors ligne" : st.syncing ? "Synchronisation…" : "En ligne",
+        st.storageError && "Stockage indisponible",
+        st.pendingQueue && st.pendingQueue + " en attente",
+        st.pending?.some(r => r.error) && "Envoi refusé",
+        reviews && reviews + " paiement(s) à vérifier",
+      ].filter(Boolean).join(" · ");
+      statusButton.classList.toggle("hidden", !st.active);
+      document.body.classList.toggle("has-status", !!st.active);
+      statusButton.classList.toggle("attention", !!(reviews || st.pendingQueue || st.storageError || st.offline || !navigator.onLine));
+      if (text !== statusButton.textContent) statusButton.textContent = text;
+    } catch { /* The host may still be starting. */ }
+  }
+  window.addEventListener("online", refreshIndicator);
+  window.addEventListener("offline", refreshIndicator);
+  setInterval(refreshIndicator, 4000);
+
+  const opNames = { saveTicket: "Enregistrement", moveTicket: "Déplacement", voidTicket: "Annulation",
+    settle: "Encaissement", concert: "Carte bancaire", refund: "Remboursement",
+    refundLines: "Remboursement partiel", closeShift: "Clôture" };
+
+  function reviewRows(st) {
+    const rows = [...(st.payments || []), ...(st.pending || [])];
+    if (!rows.length && !st.storageError) return "";
+    return `<section class="recovery-list" aria-label="Opérations en attente">
+      ${st.storageError ? "<strong>Stockage indisponible. Gardez cette caisse ouverte et contactez le support.</strong>" : ""}
+      ${rows.map(r => {
+        const name = escapeHtml(opNames[r.op] || r.op);
+        const reason = r.error === "operator" ? "Reconnectez l’opérateur d’origine" :
+          r.error === "403" ? "Droits insuffisants" : r.error === "409" ? "Vérifiez le ticket dans le journal" :
+          r.error ? "Envoi refusé (" + escapeHtml(r.error) + ")" : "En attente d’envoi";
+        const amount = r.cents ? " · " + (r.cents / 100).toFixed(2).replace(".", ",") + " €" : "";
+        return `<div><strong>${name}${amount}</strong> · ${escapeHtml(r.ticket || r.reference || "")}
+          <small>${new Date(r.at).toLocaleString("fr-FR")} · ${r.id ? "Vérifiez le terminal et le journal" : reason}</small>
+          ${r.rejectedId ? '<button class="host-btn host-btn-sec" data-archive="' + escapeHtml(r.rejectedId) + '">Vérifier le refus</button>' : ""}
+          ${r.id ? '<button class="host-btn host-btn-sec" data-review="' + escapeHtml(r.id) + '">Vérifier</button>' : ""}</div>`;
+      }).join("")}</section>`;
+  }
+
   async function openMerchantModal(initialTab = "password") {
     const st = await api.merchantStatus();
     if (st?.active) {
       showModal(`
         <h2>Compte commerçant</h2>
         <p class="sub">Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>${st.staffName ? ` · Opérateur : ${escapeHtml(st.staffName)}` : ""}${st.offline ? " · <strong>Hors ligne</strong>" : " · En direct"}${st.pendingQueue ? ` · ${st.pendingQueue} en attente` : ""}</p>
+        ${reviewRows(st)}
         <div class="host-actions" style="justify-content:space-between;flex-wrap:wrap;">
           <button type="button" class="host-btn host-btn-sec" id="m-sync">Synchroniser</button>
           <div style="display:flex;gap:8px;">
@@ -809,7 +862,55 @@
       `, {
         onMount(card) {
           card.querySelector("#m-close").onclick = closeModal;
-          card.querySelector("#m-sync").onclick = async () => { closeModal(); await api.merchantRefresh(); };
+          card.querySelector("#m-sync").onclick = async event => {
+            event.currentTarget.disabled = true;
+            await api.merchantRefresh();
+            await refreshIndicator();
+            if (card.isConnected) openMerchantModal();
+          };
+          for (const button of card.querySelectorAll("[data-archive]")) {
+            button.onclick = () => {
+              const row = st.pending.find(r => r.rejectedId === button.dataset.archive);
+              showModal(`<h2>Ticket refusé · ${escapeHtml(row.ticket)}</h2>
+                <p>Comparez ce ticket au journal avant de l’écarter. Le brouillon restera archivé sur cet appareil et ne sera plus envoyé.</p>
+                <div class="host-actions"><button class="host-btn host-btn-sec" id="back">Retour</button>
+                <button class="host-btn host-btn-danger" id="archive">J’ai vérifié, archiver le refus</button></div>`, {
+                sensitive: true,
+                onMount(dialog) {
+                  dialog.querySelector("#back").onclick = () => openMerchantModal();
+                  dialog.querySelector("#archive").onclick = async event => {
+                    event.currentTarget.disabled = true;
+                    if (!await api.merchantReviewed("draft:" + row.rejectedId)) showToast("Archivage impossible.");
+                    await refreshIndicator();
+                    openMerchantModal();
+                  };
+                },
+              });
+            };
+          }
+          for (const button of card.querySelectorAll("[data-review]")) {
+            button.onclick = () => {
+              const payment = st.payments.find(p => p.id === button.dataset.review);
+              showModal(`<h2>Vérifier le règlement</h2>
+                <p>${escapeHtml(opNames[payment.op])} · ${escapeHtml(payment.reference)}
+                ${payment.cents ? (payment.cents / 100).toFixed(2).replace(".", ",") + " €" : ""}</p>
+                <p>Comparez le ticket du terminal et le journal fiscal. Si le client a été débité, ne relancez pas le paiement.</p>
+                <p>Lever le blocage autorise une nouvelle tentative. Cette action ne débite rien et ne valide aucune vente.</p>
+                <div class="host-actions"><button class="host-btn host-btn-sec" id="back">Retour</button>
+                <button class="host-btn host-btn-danger" id="resolve">J’ai vérifié, lever le blocage</button></div>`, {
+                sensitive: true,
+                onMount(dialog) {
+                  dialog.querySelector("#back").onclick = () => openMerchantModal();
+                  dialog.querySelector("#resolve").onclick = async event => {
+                    event.currentTarget.disabled = true;
+                    if (!await api.merchantReviewed(payment.id)) showToast("Vérification impossible. Actualisez la caisse.");
+                    await refreshIndicator();
+                    openMerchantModal();
+                  };
+                },
+              });
+            };
+          }
           card.querySelector("#m-logout").onclick = async () => { closeModal(); await api.merchantSignOut(); };
           const sh = card.querySelector("#m-shops");
           if (sh) sh.onclick = () => openShopsModal(st.shops || []);
@@ -820,7 +921,7 @@
 
     showModal(`
       <h2>Connexion caisse.bzh</h2>
-      <p class="sub">Les identifiants sont chiffrés localement par le trousseau du système.</p>
+      <p class="sub">Sur un poste partagé, déconnectez-vous en fin de service.</p>
       <div class="host-tabs">
         <button type="button" data-tab="password" class="${initialTab === "password" ? "active" : ""}">Mot de passe</button>
         <button type="button" data-tab="otp" class="${initialTab === "otp" ? "active" : ""}">Code SMS</button>
@@ -1204,6 +1305,7 @@
         },
       });
       rtcPc = new RTCPeerConnection({ iceServers: Array.isArray(iceServers) ? iceServers : [] });
+      updatePrivacyMask();
       for (const track of rtcStream.getVideoTracks()) rtcPc.addTrack(track, rtcStream);
       rtcPc.onicecandidate = (ev) => {
         if (ev.candidate?.candidate) {
@@ -1311,6 +1413,7 @@
       }
       if (res?.images) embeddedImages = res.images;
       if (res?.frame) mountFrame(res.frame);
+      refreshIndicator();
     } catch (err) {
       splashEl.innerHTML = `<div class="splash-card"><div class="splash-mark">caisse.bzh</div><p class="sub" style="margin-top:12px;color:#b91c1c;">Erreur démarrage AOT : ${escapeHtml(err?.message || err)}</p></div>`;
     }

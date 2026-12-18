@@ -4,6 +4,7 @@
 // (electron/aot-app.html, aot-app.css, aot-renderer.js, aot-frames.mjs) as
 // the Pure AOT desktop application.
 
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -159,19 +160,31 @@ console.log(JSON.stringify({ ok: true, screen: r2.screen, treeTag: r2.tree[0] })
   const html = readFileSync(path.join(root, "electron/aot-app.html"), "utf8")
     .replace(
       /<meta http-equiv="Content-Security-Policy"[^>]*>/,
-      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; manifest-src 'self';">\n  <link rel="icon" href="./icon.png" sizes="any">\n  <link rel="apple-touch-icon" href="./icon.png">\n  <link rel="manifest" href="./manifest.webmanifest">`
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self'; worker-src 'self'; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; manifest-src 'self';">\n  <link rel="icon" href="./icon.png" sizes="any">\n  <link rel="apple-touch-icon" href="./icon.png">\n  <link rel="manifest" href="./manifest.webmanifest">`
     )
     .replace("Moteur natif AOT · Démarrage instantané", "Moteur PRISM · Démarrage instantané")
-    .replace('<script src="./aot-renderer.js"></script>', '<script type="module" src="./app.js"></script>');
-  writeFileSync(path.join(outDir, "index.html"), html, "utf8");
+    .replace('<script src="./aot-renderer.js"></script>', '<script src="./web-bridge.js"></script>\n  <script type="module" src="./app.js"></script>');
+  // The existing Bun relay injects both items (and a development nonce).
+  // Standalone builds must load the same bridge exactly once.
+  const page = process.argv.includes("--relay-injects-bridge")
+    ? html.replace(" connect-src 'self';", "").replace('<script src="./web-bridge.js"></script>\n  ', "")
+    : html;
+  writeFileSync(path.join(outDir, "index.html"), page, "utf8");
 
   const css = readFileSync(path.join(root, "electron/aot-app.css"), "utf8").replaceAll("aot-asset://", "./");
   writeFileSync(path.join(outDir, "aot-app.css"), css, "utf8");
 
   copyFileSync(path.join(root, "electron/aot-renderer.js"), path.join(outDir, "app.js"));
   copyFileSync(path.join(root, "build/icon.png"), path.join(outDir, "icon.png"));
-  copyFileSync(path.join(root, "web/sw.js"), path.join(outDir, "sw.js"));
   copyFileSync(path.join(root, "web/manifest.webmanifest"), path.join(outDir, "manifest.webmanifest"));
+
+  const shell = createHash("sha256");
+  for (const name of ["index.html", "app.js", "web-bridge.js", "prism-web-worker.js", "aot-app.css",
+    "caisse.json", "manifest.webmanifest", "icon.png", "register-body.ttf", "register-heading.ttf", "register-mono.ttf"])
+    shell.update(readFileSync(path.join(outDir, name)));
+  const sw = readFileSync(path.join(root, "web/sw.js"), "utf8")
+    .replace("caisse-prism-web-v2.0.2", "caisse-prism-web-" + shell.digest("hex").slice(0, 16));
+  writeFileSync(path.join(outDir, "sw.js"), sw);
 
   const workerKb = (statSync(path.join(outDir, "prism-web-worker.js")).size / 1024).toFixed(1);
   const bridgeKb = (statSync(path.join(outDir, "web-bridge.js")).size / 1024).toFixed(1);

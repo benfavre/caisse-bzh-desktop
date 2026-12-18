@@ -8,9 +8,8 @@ import electron from "electron";
 const profile = mkdtempSync(join(tmpdir(), "caisse-smoke-"));
 try {
   for (const args of [
-    ["tests/workstation-smoke.mjs"],
-    ["tests/workstation-smoke.mjs", "--restart"],
-    ["tests/demo-ticket-smoke.mjs"],
+    ["tests/aot-workstation-smoke.mjs"],
+    ["tests/aot-workstation-smoke.mjs", "--restart"],
   ]) {
     execFileSync(electron, args, {
       env: { ...process.env, SMOKE_PROFILE: profile },

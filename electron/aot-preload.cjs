@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
   action: (index, value) => ipcRenderer.invoke("aot:action", { index, value }),
   barcode: (code) => ipcRenderer.invoke("aot:barcode", String(code || "")),
   back: () => ipcRenderer.invoke("aot:back"),
+  merchantReviewed: id => ipcRenderer.invoke("merchant:reviewed", id),
   merchantStatus: () => ipcRenderer.invoke("merchant:status"),
   merchantLogin: (email, password) => ipcRenderer.invoke("merchant:login", { email, password }),
   merchantOtpRequest: (phone) => ipcRenderer.invoke("merchant:otp-request", String(phone || "")),
