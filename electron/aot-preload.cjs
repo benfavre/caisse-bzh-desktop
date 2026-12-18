@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
   back: () => ipcRenderer.invoke("aot:back"),
   merchantStatus: () => ipcRenderer.invoke("merchant:status"),
   merchantLogin: (email, password) => ipcRenderer.invoke("merchant:login", { email, password }),
+  merchantOtpRequest: (phone) => ipcRenderer.invoke("merchant:otp-request", String(phone || "")),
+  merchantOtpVerify: (challengeId, code) => ipcRenderer.invoke("merchant:otp-verify", { challengeId, code }),
+  merchantDeviceStart: () => ipcRenderer.invoke("merchant:device-start"),
+  merchantDevicePoll: (deviceCode) => ipcRenderer.invoke("merchant:device-poll", String(deviceCode || "")),
+  merchantDeviceClaim: (claimToken) => ipcRenderer.invoke("merchant:device-claim", String(claimToken || "")),
   merchantSwitchShop: (shopId) => ipcRenderer.invoke("merchant:switch-shop", String(shopId || "")),
   merchantSwitchPin: (pin) => ipcRenderer.invoke("merchant:switch-pin", String(pin || "")),
   merchantSignOut: () => ipcRenderer.invoke("merchant:sign-out"),
@@ -34,6 +39,11 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
     const fn = (_e, msg) => cb(msg);
     ipcRenderer.on("aot:toast", fn);
     return () => ipcRenderer.removeListener("aot:toast", fn);
+  },
+  onTheme: (cb) => {
+    const fn = (_e, theme) => cb(theme);
+    ipcRenderer.on("aot:theme", fn);
+    return () => ipcRenderer.removeListener("aot:theme", fn);
   },
   onModal: (cb) => {
     const fn = (_e, modal) => cb(modal);

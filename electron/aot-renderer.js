@@ -1,7 +1,14 @@
 // aot-renderer.js — Pure local PRISM AOT frame renderer for Electron.
-// Renders decoded PRISM trees with focused-input preservation, debounced edit
-// coalescing, SVG + embedded/remote photos, barcode wedge, native host modals,
-// and 60fps ManageCollab Remote Support cursor/laser/ink overlay + WebRTC.
+// Features:
+//  • O(1) structural incremental DOM patcher (reuses DOM nodes, <img>, <svg>,
+//    <input>, and mutable action listeners — skips unchanged keep-block-1 subtrees)
+//  • Focused-input preservation + debounced coalescing + zero-drop stable data-act
+//    relocation when clicking Submit immediately after typing
+//  • Inert background behind dialogs, backdrop click-to-close, dialog auto-focus
+//  • Desktop POS keyboard shortcuts (Ctrl+F / /, Esc, F2, F4, F8 / Ctrl+Enter)
+//  • Hardware USB keyboard barcode scanner wedge
+//  • Multi-method Merchant Sign-In (Password, SMS OTP, Phone QR/Device code),
+//    Shop switcher, Staff PIN, Concert TPE, and Manage Remote Support cursor + WebRTC
 
 (() => {
   const api = window.prismAot;
@@ -17,15 +24,23 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SVG_TAGS = new Set(["svg", "path", "circle", "rect", "line", "polyline", "polygon", "g", "ellipse"]);
+  const HTML_TAGS = new Set([
+    "main", "section", "header", "nav", "button", "span", "p", "h1", "h2", "h3", "h4",
+    "ul", "li", "label", "select", "option", "div", "input", "textarea", "strong", "em",
+  ]);
 
   let embeddedImages = {};
   let currentModel = null;
+  let prevMainTuple = null;
+  let prevDialogTuple = null;
+  let currentTheme = "light"; // "light" | "dark"
   let toastTimer = null;
 
   // Input debounce & focus preservation state
   let bufferedInputEl = null;
   let bufferedTimer = null;
   let bufferedValue = null;
+  let inFlightInputEl = null;
   let patching = false;
 
   function showToast(msg) {
@@ -45,6 +60,19 @@
     return `index:${index}`;
   }
 
+  function findActionByAttr(node, act) {
+    if (!Array.isArray(node) || !act) return -1;
+    if (node[1]?.["data-act"] === act && typeof node[3] === "number" && node[3] >= 0) return node[3];
+    const kids = node[2];
+    if (Array.isArray(kids)) {
+      for (let i = 0; i < kids.length; i++) {
+        const hit = findActionByAttr(kids[i], act);
+        if (hit >= 0) return hit;
+      }
+    }
+    return -1;
+  }
+
   function clearBufferedEdit() {
     clearTimeout(bufferedTimer);
     bufferedTimer = null;
@@ -53,14 +81,19 @@
   }
 
   async function flushBufferedEdit() {
-    if (bufferedValue === null || !bufferedInputEl) return;
+    if (bufferedValue === null || !bufferedInputEl) return false;
     const el = bufferedInputEl;
     const val = bufferedValue;
-    const idx = Number(el.dataset.prismIndex ?? -1);
+    const idx = typeof el._prismActionIndex === "number" ? el._prismActionIndex : Number(el.dataset.prismIndex ?? -1);
     clearBufferedEdit();
-    if (idx >= 0) {
+    if (idx < 0) return false;
+    inFlightInputEl = el;
+    try {
       await api.action(idx, val);
+    } finally {
+      if (inFlightInputEl === el) inFlightInputEl = null;
     }
+    return true;
   }
 
   function scheduleInput(el, value) {
@@ -70,24 +103,42 @@
     bufferedInputEl = el;
     bufferedValue = value;
     clearTimeout(bufferedTimer);
-    const searchLike = el.type === "search" || (el.id || "").includes("search") || (el.placeholder || "").toLowerCase().includes("recherch");
-    const delay = value === "" ? 60 : searchLike ? 150 : 85;
+    const searchLike = el.type === "search" || (el.id || "").includes("search") || (el.id || "").includes("query") ||
+      (el.placeholder || "").toLowerCase().includes("recherch");
+    const delay = value === "" ? 55 : searchLike ? 140 : 80;
     bufferedTimer = setTimeout(() => { flushBufferedEdit(); }, delay);
+  }
+
+  async function triggerBoundClick(el) {
+    if (!el || el.disabled || el.closest("[inert]")) return;
+    const actKey = el.getAttribute("data-act") || "";
+    let idx = typeof el._prismActionIndex === "number" ? el._prismActionIndex : -1;
+    const flushed = await flushBufferedEdit();
+    if (flushed) {
+      // Re-resolve shifted action index after pending edit committed
+      if (typeof el._prismActionIndex === "number" && el.isConnected) {
+        idx = el._prismActionIndex;
+      } else if (actKey && currentModel?.tree) {
+        const relocated = findActionByAttr(currentModel.tree, actKey);
+        if (relocated >= 0) idx = relocated;
+      }
+    }
+    if (idx >= 0) api.action(idx, null);
   }
 
   function argbToCssColor(val) {
     return String(val).replace(/#([0-9a-fA-F]{2})([0-9a-fA-F]{6})\b/g, (_m, a, rgb) => `#${rgb}${a}`);
   }
 
-  function applyStyle(el, styleObj) {
-    if (!styleObj || typeof styleObj !== "object") {
-      el.removeAttribute("style");
-      return;
-    }
+  const styleCssCache = new WeakMap();
+  function compileInlineCss(styleObj) {
+    if (!styleObj || typeof styleObj !== "object") return "";
+    const cached = styleCssCache.get(styleObj);
+    if (cached !== undefined) return cached;
     let css = "";
     let hasBorder = false, hasBorderTop = false, hasBorderBottom = false, hasBorderLeft = false, hasBorderRight = false;
     let elevation = 0, shadowColor = "";
-    let isGrid = styleObj.display === "grid";
+    const isGrid = styleObj.display === "grid";
     let hasWeights = false;
 
     for (const [k, rawV] of Object.entries(styleObj)) {
@@ -128,7 +179,17 @@
       const sc = shadowColor || "rgba(16, 40, 34, 0.10)";
       css += `box-shadow:0 ${Math.round(elevation)}px ${Math.round(elevation * 3.5)}px ${sc};`;
     }
-    if (el.getAttribute("style") !== css) el.setAttribute("style", css);
+    styleCssCache.set(styleObj, css);
+    return css;
+  }
+
+  function applyStyle(el, styleObj) {
+    const css = compileInlineCss(styleObj);
+    if (el._prismCss !== css) {
+      el._prismCss = css;
+      if (css) el.setAttribute("style", css);
+      else el.removeAttribute("style");
+    }
   }
 
   function imageUrlFor(key) {
@@ -138,7 +199,66 @@
     return "";
   }
 
-  function renderNode(tuple, inSvg = false, focusedKey = null, focusedEl = null) {
+  function bindClick(el, index) {
+    el._prismActionIndex = index;
+    if (!el._prismBoundClick) {
+      el._prismBoundClick = true;
+      el.addEventListener("click", (ev) => {
+        if (el._prismActionIndex < 0) return;
+        ev.stopPropagation();
+        triggerBoundClick(el);
+      });
+    }
+  }
+
+  function syncAttrs(el, prevAttrs, nextAttrs, isSvg, tag) {
+    if (prevAttrs === nextAttrs) return;
+    if (prevAttrs) {
+      for (const k of Object.keys(prevAttrs)) {
+        if (k === "value" || k.startsWith("on")) continue;
+        if (!(k in nextAttrs) || nextAttrs[k] === undefined || nextAttrs[k] === null) {
+          if (k === "disabled" && "disabled" in el) el.disabled = false;
+          else if (k === "class" && !isSvg) el.className = "";
+          else el.removeAttribute(k);
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(nextAttrs)) {
+      if (v === undefined || v === null || k.startsWith("on")) continue;
+      if (prevAttrs && prevAttrs[k] === v) continue;
+      if (k === "disabled") {
+        if ("disabled" in el) el.disabled = true;
+        else el.setAttribute("disabled", "");
+      } else if (k === "class" && !isSvg) {
+        el.className = String(v);
+      } else if (k === "value" && tag === "option") {
+        el.value = String(v);
+      } else if (k !== "value") {
+        el.setAttribute(k, String(v));
+      }
+    }
+  }
+
+  function syncImageChild(el, key, alt) {
+    const src = imageUrlFor(key);
+    let img = el._prismImgEl || null;
+    if (!src) {
+      if (img && img.parentNode === el) el.removeChild(img);
+      el._prismImgEl = null;
+      return;
+    }
+    if (!img) {
+      img = document.createElement("img");
+      img.className = "prism-img";
+      img.loading = "lazy";
+      el._prismImgEl = img;
+    }
+    if (img.src !== src) img.src = src;
+    if (img.alt !== alt) img.alt = alt;
+    if (img.parentNode !== el) el.insertBefore(img, el.firstChild);
+  }
+
+  function buildElement(tuple, inSvg = false) {
     if (typeof tuple === "string") return document.createTextNode(tuple);
     if (!Array.isArray(tuple)) return document.createTextNode("");
 
@@ -150,149 +270,291 @@
     const mode = tuple[5];
     const isSvg = inSvg || tag === "svg";
 
-    // Preserve currently focused input/textarea DOM node in place across frame updates
     if (!isSvg && (tag === "input" || tag === "textarea")) {
+      const el = document.createElement(tag);
       const key = inputIdentity(attrs, index);
-      let el;
-      const reusingFocused = focusedEl && focusedKey === key;
-      if (reusingFocused) {
-        el = focusedEl;
-      } else {
-        el = document.createElement(tag);
-        el.dataset.prismInputKey = key;
-        el.addEventListener("input", () => {
-          if (patching) return;
-          const raw = el.type === "number" ? el.value.replace(",", ".") : el.value;
-          scheduleInput(el, raw);
-        });
-        el.addEventListener("blur", () => {
-          if (bufferedInputEl === el && bufferedValue !== null) flushBufferedEdit();
-        });
-        el.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" && tag === "input") {
-            if (el.id === "menu-search-input") {
-              const code = el.value.trim();
-              if (code) {
-                ev.preventDefault();
-                clearBufferedEdit();
-                api.barcode(code);
-              }
-            } else if (bufferedInputEl === el && bufferedValue !== null) {
-              flushBufferedEdit();
-            }
-          }
-        });
-      }
+      el.dataset.prismInputKey = key;
+      el._prismTag = tag;
+      el._prismActionIndex = index;
       el.dataset.prismIndex = String(index);
-      if (attrs.id) el.id = attrs.id;
-      if (attrs.class !== undefined) el.className = attrs.class;
+      el.addEventListener("input", () => {
+        if (patching) return;
+        const raw = el.type === "number" ? el.value.replace(",", ".") : el.value;
+        scheduleInput(el, raw);
+      });
+      el.addEventListener("blur", () => {
+        if (bufferedInputEl === el && bufferedValue !== null) flushBufferedEdit();
+      });
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && tag === "input") {
+          if (el.id === "menu-search-input") {
+            const code = el.value.trim();
+            if (code) {
+              ev.preventDefault();
+              clearBufferedEdit();
+              api.barcode(code);
+            }
+          } else if (bufferedInputEl === el && bufferedValue !== null) {
+            flushBufferedEdit();
+          }
+        }
+      });
+      syncAttrs(el, null, attrs, false, tag);
       if (tag === "input") el.type = attrs.type || "text";
-      if (attrs.placeholder !== undefined) el.placeholder = attrs.placeholder;
       el.disabled = index < 0 || "disabled" in attrs;
-      if (attrs["aria-label"]) el.setAttribute("aria-label", attrs["aria-label"]);
       applyStyle(el, style);
-      const desired = String(attrs.value ?? "");
-      if (!(reusingFocused && bufferedInputEl === el && bufferedValue !== null) && el.value !== desired) {
-        el.value = desired;
-      }
+      el.value = String(attrs.value ?? "");
       return el;
     }
 
     if (mode === "compact-text-1") {
       const wrap = document.createElement("div");
+      wrap._prismTag = "compact-text-1";
       wrap.className = (attrs.class ? attrs.class + " " : "") + "compact-rows";
       applyStyle(wrap, style);
-      for (const row of kids) {
-        if (!Array.isArray(row)) continue;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "compact-row";
-        btn.textContent = String(row[1] ?? "");
-        if (row[2]) btn.setAttribute("aria-label", String(row[2]));
-        const rIdx = typeof row[3] === "number" ? row[3] : -1;
-        btn.disabled = rIdx < 0;
-        if (rIdx >= 0) {
-          btn.addEventListener("click", async () => {
-            await flushBufferedEdit();
-            api.action(rIdx, null);
-          });
-        }
-        wrap.appendChild(btn);
-      }
+      patchCompactRows(wrap, null, kids);
       return wrap;
     }
 
-    const el = isSvg && SVG_TAGS.has(tag)
-      ? document.createElementNS(SVG_NS, tag)
-      : document.createElement(tag === "main" || tag === "section" || tag === "header" || tag === "nav" || tag === "button" || tag === "span" || tag === "p" || tag === "h1" || tag === "h2" || tag === "h3" || tag === "h4" || tag === "ul" || tag === "li" || tag === "label" || tag === "select" || tag === "option" || tag === "div" ? tag : "div");
+    const domTag = isSvg && SVG_TAGS.has(tag) ? tag : (HTML_TAGS.has(tag) ? tag : "div");
+    const el = isSvg && SVG_TAGS.has(tag) ? document.createElementNS(SVG_NS, domTag) : document.createElement(domTag);
+    el._prismTag = tag;
+    el._prismIsSvg = isSvg;
 
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v === undefined || v === null) continue;
-      if (k === "disabled") {
-        if ("disabled" in el) el.disabled = true;
-        else el.setAttribute("disabled", "");
-      } else if (k === "class" && !isSvg) {
-        el.className = String(v);
-      } else if (k === "value" && tag === "option") {
-        el.value = String(v);
-      } else if (!k.startsWith("on")) {
-        el.setAttribute(k, String(v));
-      }
-    }
+    syncAttrs(el, null, attrs, isSvg, tag);
     if (!isSvg) applyStyle(el, style);
 
     if (attrs["data-image"]) {
-      const src = imageUrlFor(String(attrs["data-image"]));
-      if (src) {
-        const img = document.createElement("img");
-        img.className = "prism-img";
-        img.src = src;
-        img.alt = attrs["aria-label"] || "";
-        img.loading = "lazy";
-        el.appendChild(img);
-      }
+      syncImageChild(el, String(attrs["data-image"]), attrs["aria-label"] || "");
     }
 
     if (tag === "select") {
       el.disabled = index < 0 || "disabled" in attrs;
-      for (const opt of kids) {
-        if (!Array.isArray(opt)) continue;
-        const o = document.createElement("option");
-        o.value = String(opt[1]?.value ?? "");
-        o.textContent = (opt[2] || []).map((c) => (typeof c === "string" ? c : "")).join("");
-        el.appendChild(o);
-      }
-      el.value = String(attrs.value ?? "");
+      el._prismActionIndex = index;
       el.addEventListener("change", async () => {
         await flushBufferedEdit();
-        if (index >= 0) api.action(index, el.value);
+        if (el._prismActionIndex >= 0) api.action(el._prismActionIndex, el.value);
       });
+      syncSelectOptions(el, kids, String(attrs.value ?? ""));
       return el;
     }
 
     if (tag === "button") {
       el.type = "button";
       el.disabled = index < 0 || "disabled" in attrs;
-      if (index >= 0) {
-        el.addEventListener("click", async (ev) => {
-          ev.stopPropagation();
-          await flushBufferedEdit();
-          api.action(index, null);
-        });
-      }
+      bindClick(el, index);
     } else if (index >= 0) {
       el.style.cursor = "pointer";
-      el.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        await flushBufferedEdit();
-        api.action(index, null);
-      });
+      bindClick(el, index);
     }
 
-    for (const child of kids) {
-      el.appendChild(renderNode(child, isSvg, focusedKey, focusedEl));
+    for (let i = 0; i < kids.length; i++) {
+      el.appendChild(buildElement(kids[i], isSvg));
     }
     return el;
+  }
+
+  function syncSelectOptions(el, kids, value) {
+    el.replaceChildren();
+    for (const opt of kids) {
+      if (!Array.isArray(opt)) continue;
+      const o = document.createElement("option");
+      o.value = String(opt[1]?.value ?? "");
+      o.textContent = (opt[2] || []).map((c) => (typeof c === "string" ? c : "")).join("");
+      el.appendChild(o);
+    }
+    el.value = value;
+  }
+
+  function patchCompactRows(wrap, prevKids, nextKids) {
+    if (prevKids === nextKids) return;
+    const len = nextKids.length;
+    while (wrap.childNodes.length > len) wrap.removeChild(wrap.lastChild);
+    for (let i = 0; i < len; i++) {
+      const row = nextKids[i];
+      if (!Array.isArray(row)) continue;
+      let btn = wrap.childNodes[i];
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "compact-row";
+        wrap.appendChild(btn);
+      }
+      const label = String(row[1] ?? "");
+      if (btn.textContent !== label) btn.textContent = label;
+      const aria = String(row[2] || "");
+      if (aria) btn.setAttribute("aria-label", aria);
+      else btn.removeAttribute("aria-label");
+      const rIdx = typeof row[3] === "number" ? row[3] : -1;
+      btn.disabled = rIdx < 0;
+      bindClick(btn, rIdx);
+    }
+  }
+
+  // Structural in-place DOM patcher: O(1) skip on identical tuple refs (keep-block-1!),
+  // preserves focused <input>, <img>, <svg>, and scroll offsets cleanly.
+  function patchDom(dom, prev, next, inSvg = false) {
+    if (prev === next && dom) return dom;
+
+    // Text node fast path
+    if (typeof next === "string") {
+      if (dom && dom.nodeType === Node.TEXT_NODE) {
+        if (dom.nodeValue !== next) dom.nodeValue = next;
+        return dom;
+      }
+      return document.createTextNode(next);
+    }
+    if (!Array.isArray(next)) return document.createTextNode("");
+
+    const tag = String(next[0] || "div");
+    const attrs = next[1] && typeof next[1] === "object" ? next[1] : {};
+    const kids = Array.isArray(next[2]) ? next[2] : [];
+    const index = typeof next[3] === "number" ? next[3] : -1;
+    const style = next[4];
+    const mode = next[5];
+    const isSvg = inSvg || tag === "svg";
+    const expectedTag = mode === "compact-text-1" ? "compact-text-1" : tag;
+
+    const canReuse =
+      dom &&
+      dom.nodeType === Node.ELEMENT_NODE &&
+      dom._prismTag === expectedTag &&
+      Boolean(dom._prismIsSvg) === Boolean(mode === "compact-text-1" ? false : isSvg) &&
+      (tag !== "input" && tag !== "textarea" || dom.dataset.prismInputKey === inputIdentity(attrs, index));
+
+    if (!canReuse) {
+      return buildElement(next, inSvg);
+    }
+
+    const prevAttrs = Array.isArray(prev) && prev[1] && typeof prev[1] === "object" ? prev[1] : null;
+    const prevKids = Array.isArray(prev) && Array.isArray(prev[2]) ? prev[2] : null;
+
+    if (expectedTag === "compact-text-1") {
+      dom.className = (attrs.class ? attrs.class + " " : "") + "compact-rows";
+      applyStyle(dom, style);
+      patchCompactRows(dom, prevKids, kids);
+      return dom;
+    }
+
+    if (!isSvg && (tag === "input" || tag === "textarea")) {
+      dom._prismActionIndex = index;
+      dom.dataset.prismIndex = String(index);
+      syncAttrs(dom, prevAttrs, attrs, false, tag);
+      if (tag === "input" && dom.type !== (attrs.type || "text")) dom.type = attrs.type || "text";
+      dom.disabled = index < 0 || "disabled" in attrs;
+      applyStyle(dom, style);
+      const desired = String(attrs.value ?? "");
+      const keepUserText =
+        document.activeElement === dom &&
+        ((bufferedInputEl === dom && bufferedValue !== null) || inFlightInputEl === dom);
+      if (!keepUserText && dom.value !== desired) {
+        dom.value = desired;
+      }
+      return dom;
+    }
+
+    syncAttrs(dom, prevAttrs, attrs, isSvg, tag);
+    if (!isSvg) applyStyle(dom, style);
+
+    if (tag === "select") {
+      dom._prismActionIndex = index;
+      dom.disabled = index < 0 || "disabled" in attrs;
+      syncSelectOptions(dom, kids, String(attrs.value ?? ""));
+      return dom;
+    }
+
+    if (tag === "button") {
+      dom.disabled = index < 0 || "disabled" in attrs;
+      bindClick(dom, index);
+    } else if (index >= 0) {
+      dom.style.cursor = "pointer";
+      bindClick(dom, index);
+    } else if (dom._prismBoundClick) {
+      dom._prismActionIndex = -1;
+      dom.style.cursor = "";
+    }
+
+    if (attrs["data-image"] || prevAttrs?.["data-image"]) {
+      syncImageChild(dom, attrs["data-image"] ? String(attrs["data-image"]) : "", attrs["aria-label"] || "");
+    }
+
+    // Offset by 1 if a managed <img> child sits at childNodes[0]
+    const offset = dom._prismImgEl && dom._prismImgEl.parentNode === dom ? 1 : 0;
+
+    // Fast skip if the kids array reference itself is identical (keep-block-1!)
+    if (prevKids === kids) return dom;
+
+    // Preserve focused input even if sibling indices shifted (e.g., × clear button appearing)
+    const active = document.activeElement;
+    const focusedInside =
+      active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA") && active.parentNode === dom
+        ? active : null;
+    const focusedKey = focusedInside ? focusedInside.dataset.prismInputKey : null;
+
+    if (focusedInside && focusedKey) {
+      // Find target index for focused input in next kids
+      let targetIdx = -1;
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        if (Array.isArray(k) && (k[0] === "input" || k[0] === "textarea") && inputIdentity(k[1], k[3]) === focusedKey) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx >= 0) {
+        // Patch focused input in place and reconcile siblings before & after it without detaching it
+        patchDom(focusedInside, null, kids[targetIdx], isSvg);
+        // Remove siblings before focusedInside and re-insert patched ones
+        while (focusedInside.previousSibling && focusedInside.previousSibling !== dom._prismImgEl) {
+          dom.removeChild(focusedInside.previousSibling);
+        }
+        for (let i = 0; i < targetIdx; i++) {
+          dom.insertBefore(buildElement(kids[i], isSvg), focusedInside);
+        }
+        while (focusedInside.nextSibling) {
+          dom.removeChild(focusedInside.nextSibling);
+        }
+        for (let i = targetIdx + 1; i < kids.length; i++) {
+          dom.appendChild(buildElement(kids[i], isSvg));
+        }
+        return dom;
+      }
+    }
+
+    for (let i = 0; i < kids.length; i++) {
+      const existing = dom.childNodes[i + offset] || null;
+      const oldChild = prevKids && i < prevKids.length ? prevKids[i] : null;
+      const patched = patchDom(existing, oldChild, kids[i], isSvg);
+      if (!existing) {
+        dom.appendChild(patched);
+      } else if (patched !== existing) {
+        dom.replaceChild(patched, existing);
+      }
+    }
+    while (dom.childNodes.length > kids.length + offset) {
+      dom.removeChild(dom.lastChild);
+    }
+    return dom;
+  }
+
+  function setBackgroundInert(inert) {
+    for (const child of appEl.children) {
+      if (!child.classList.contains("prism-dialog-backdrop")) {
+        child.inert = inert;
+      }
+    }
+  }
+
+  function closeActivePrismDialog() {
+    const backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
+    if (!backdrop) return false;
+    const closeBtn = backdrop.querySelector('[data-act="sheet:close"], [data-act="drawer:close"]');
+    if (closeBtn) {
+      closeBtn.click();
+      return true;
+    }
+    api.back();
+    return true;
   }
 
   function mountFrame(model) {
@@ -300,51 +562,45 @@
     currentModel = model;
     splashEl.classList.add("hidden");
 
-    const activeEl = document.activeElement;
-    const keepInput = activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA") && appEl.contains(activeEl)
-      ? activeEl : null;
-    const focusedKey = keepInput ? keepInput.dataset.prismInputKey : null;
-    const selStart = keepInput ? keepInput.selectionStart : null;
-    const selEnd = keepInput ? keepInput.selectionEnd : null;
-
-    // Remember scroll offsets for scrollable panes
-    const prevScrolls = new Map();
-    appEl.querySelectorAll("[data-register='catalog'], .ticket, [data-register='products']").forEach((node, i) => {
-      const k = node.id || node.getAttribute("data-register") || String(i);
-      prevScrolls.set(k, node.scrollTop);
-    });
-
     patching = true;
     try {
       const tree = model.tree;
       const isDialog = !!(tree[1] && "data-dialog" in tree[1]);
       if (isDialog) {
         let backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
+        const newlyOpened = !backdrop;
         if (!backdrop) {
           backdrop = document.createElement("div");
           backdrop.className = "prism-dialog-backdrop";
+          backdrop.addEventListener("click", (ev) => {
+            if (ev.target === backdrop) closeActivePrismDialog();
+          });
           appEl.appendChild(backdrop);
         }
-        const surface = renderNode(tree, false, focusedKey, keepInput);
+        setBackgroundInert(true);
+        const existingSurface = backdrop.firstElementChild;
+        const surface = patchDom(existingSurface, prevDialogTuple, tree, false);
         surface.classList.add("prism-dialog-surface");
-        backdrop.replaceChildren(surface);
-      } else {
-        const rendered = renderNode(tree, false, focusedKey, keepInput);
-        appEl.replaceChildren(rendered);
-      }
+        if (!existingSurface) backdrop.appendChild(surface);
+        else if (surface !== existingSurface) backdrop.replaceChild(surface, existingSurface);
+        prevDialogTuple = tree;
 
-      // Restore scroll positions
-      appEl.querySelectorAll("[data-register='catalog'], .ticket, [data-register='products']").forEach((node, i) => {
-        const k = node.id || node.getAttribute("data-register") || String(i);
-        if (prevScrolls.has(k)) node.scrollTop = prevScrolls.get(k);
-      });
-
-      // Restore input focus & selection cleanly if preserved in the tree
-      if (keepInput && appEl.contains(keepInput)) {
-        if (document.activeElement !== keepInput) keepInput.focus({ preventScroll: true });
-        if (selStart !== null && selEnd !== null && keepInput.setSelectionRange) {
-          try { keepInput.setSelectionRange(selStart, selEnd); } catch {}
+        if (newlyOpened) {
+          const firstInput = surface.querySelector("input:not([disabled]), textarea:not([disabled])");
+          if (firstInput) firstInput.focus({ preventScroll: true });
         }
+      } else {
+        const backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
+        if (backdrop) {
+          backdrop.remove();
+          prevDialogTuple = null;
+        }
+        setBackgroundInert(false);
+        const existingMain = appEl.firstElementChild;
+        const patchedMain = patchDom(existingMain, prevMainTuple, tree, false);
+        if (!existingMain) appEl.appendChild(patchedMain);
+        else if (patchedMain !== existingMain) appEl.replaceChild(patchedMain, existingMain);
+        prevMainTuple = tree;
       }
     } finally {
       patching = false;
@@ -362,38 +618,96 @@
   document.addEventListener("focusin", updatePrivacyMask);
   document.addEventListener("focusout", updatePrivacyMask);
 
-  // Hardware keyboard barcode scanner wedge (rapid keystrokes + Enter when no input focused)
+  // Desktop POS keyboard shortcuts + USB hardware barcode scanner wedge
   let scanBuf = "";
   let scanLastAt = 0;
   document.addEventListener("keydown", (ev) => {
-    const tag = document.activeElement?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !modalEl.classList.contains("hidden")) return;
+    // Ctrl+F focuses active search field anywhere
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f" && modalEl.classList.contains("hidden")) {
+      const search = appEl.querySelector(":scope > .prism-dialog-backdrop input[type='search'], #menu-search-input, #help-query, #mod-search-input");
+      if (search && !search.closest("[inert]")) {
+        ev.preventDefault();
+        search.focus();
+        search.select?.();
+        return;
+      }
+    }
+
     if (ev.key === "Escape") {
+      if (!modalEl.classList.contains("hidden")) {
+        ev.preventDefault();
+        closeModal();
+        return;
+      }
+      if (closeActivePrismDialog()) {
+        ev.preventDefault();
+        return;
+      }
+      const guideBack = appEl.querySelector('[data-act="guide:back"]');
+      if (guideBack && !guideBack.closest("[inert]")) {
+        ev.preventDefault();
+        guideBack.click();
+        return;
+      }
       api.back();
       return;
     }
-    const now = performance.now();
-    if (now - scanLastAt > 90) scanBuf = "";
-    if (ev.key === "Enter" && scanBuf.length >= 4) {
-      const code = scanBuf;
-      scanBuf = "";
-      ev.preventDefault();
-      api.barcode(code);
-    } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-      scanBuf += ev.key;
-      scanLastAt = now;
+
+    const tag = document.activeElement?.tagName;
+    const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (!modalEl.classList.contains("hidden")) return;
+
+    if (!inInput) {
+      if (ev.key === "/") {
+        const search = appEl.querySelector("#menu-search-input, #help-query, #mod-search-input");
+        if (search && !search.closest("[inert]")) {
+          ev.preventDefault();
+          search.focus();
+          return;
+        }
+      } else if (ev.key === "F2") {
+        const b = appEl.querySelector('[data-act="custom"]');
+        if (b && !b.closest("[inert]")) { ev.preventDefault(); b.click(); return; }
+      } else if (ev.key === "F4") {
+        const b = appEl.querySelector('[data-act="discount"]');
+        if (b && !b.closest("[inert]")) { ev.preventDefault(); b.click(); return; }
+      } else if (ev.key === "F8" || ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter")) {
+        const b = appEl.querySelector('[data-act="settle"], [data-act="tab:pay"]');
+        if (b && !b.disabled && !b.closest("[inert]")) { ev.preventDefault(); b.click(); return; }
+      }
+
+      // USB keyboard-wedge barcode scanner detector
+      const now = performance.now();
+      if (now - scanLastAt > 90) scanBuf = "";
+      if (ev.key === "Enter" && scanBuf.length >= 4) {
+        const code = scanBuf;
+        scanBuf = "";
+        ev.preventDefault();
+        api.barcode(code);
+      } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        scanBuf += ev.key;
+        scanLastAt = now;
+      }
     }
   });
 
-  // ── Host Modals (Merchant Sign-In, Shop Switcher, Staff PIN, TPE, Remote Support) ──
+  // ── Host Modals (Merchant Sign-In [Password / SMS / QR], Shops, PIN, TPE, Remote Support) ──
+  let devicePollTimer = null;
   function closeModal() {
+    clearInterval(devicePollTimer);
+    devicePollTimer = null;
     modalEl.classList.add("hidden");
     modalEl.dataset.sensitive = "0";
     modalEl.replaceChildren();
     updatePrivacyMask();
   }
+  modalEl.addEventListener("click", (ev) => {
+    if (ev.target === modalEl) closeModal();
+  });
 
   function showModal(html, { sensitive = false, onMount } = {}) {
+    clearInterval(devicePollTimer);
+    devicePollTimer = null;
     modalEl.dataset.sensitive = sensitive ? "1" : "0";
     modalEl.innerHTML = `<div class="host-card">${html}</div>`;
     modalEl.classList.remove("hidden");
@@ -401,12 +715,12 @@
     onMount?.(modalEl.querySelector(".host-card"));
   }
 
-  async function openMerchantModal() {
+  async function openMerchantModal(initialTab = "password") {
     const st = await api.merchantStatus();
     if (st?.active) {
       showModal(`
         <h2>Compte commerçant</h2>
-        <p class="sub">Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>${st.staffName ? ` · Opérateur : ${escapeHtml(st.staffName)}` : ""}</p>
+        <p class="sub">Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>${st.staffName ? ` · Opérateur : ${escapeHtml(st.staffName)}` : ""}${st.offline ? " · <strong>Hors ligne</strong>" : " · En direct"}${st.pendingQueue ? ` · ${st.pendingQueue} en attente` : ""}</p>
         <div class="host-actions" style="justify-content:space-between;flex-wrap:wrap;">
           <button type="button" class="host-btn host-btn-sec" id="m-sync">Synchroniser</button>
           <div style="display:flex;gap:8px;">
@@ -426,40 +740,125 @@
       });
       return;
     }
+
     showModal(`
       <h2>Connexion caisse.bzh</h2>
-      <p class="sub">Connectez votre boutique en direct (les identifiants sont chiffrés localement par le trousseau système).</p>
-      <div class="host-field"><label for="m-email">E-mail</label><input id="m-email" type="email" autocomplete="username" placeholder="boutique@exemple.fr"></div>
-      <div class="host-field"><label for="m-pass">Mot de passe</label><input id="m-pass" type="password" autocomplete="current-password"></div>
-      <div id="m-err" class="host-error hidden"></div>
-      <div class="host-actions">
-        <button type="button" class="host-btn host-btn-sec" id="m-cancel">Annuler</button>
-        <button type="button" class="host-btn host-btn-pri" id="m-submit">Se connecter</button>
+      <p class="sub">Les identifiants sont chiffrés localement par le trousseau du système.</p>
+      <div class="host-tabs">
+        <button type="button" data-tab="password" class="${initialTab === "password" ? "active" : ""}">Mot de passe</button>
+        <button type="button" data-tab="otp" class="${initialTab === "otp" ? "active" : ""}">Code SMS</button>
+        <button type="button" data-tab="device" class="${initialTab === "device" ? "active" : ""}">Téléphone</button>
       </div>
+      <div id="m-body"></div>
+      <div id="m-err" class="host-error hidden"></div>
     `, {
       sensitive: true,
       onMount(card) {
-        const email = card.querySelector("#m-email");
-        const pass = card.querySelector("#m-pass");
+        const body = card.querySelector("#m-body");
         const err = card.querySelector("#m-err");
-        const btn = card.querySelector("#m-submit");
-        email.focus();
-        card.querySelector("#m-cancel").onclick = closeModal;
-        const submit = async () => {
-          btn.disabled = true;
-          err.classList.add("hidden");
-          const res = await api.merchantLogin(email.value.trim(), pass.value);
-          btn.disabled = false;
-          if (res?.ok) {
-            closeModal();
-            showToast("Boutique connectée");
-          } else {
-            err.textContent = res?.message || res?.error || "Connexion refusée";
-            err.classList.remove("hidden");
+        const setErr = (m) => {
+          if (!m) { err.classList.add("hidden"); return; }
+          err.textContent = m;
+          err.classList.remove("hidden");
+        };
+
+        const renderTab = (tab) => {
+          clearInterval(devicePollTimer);
+          devicePollTimer = null;
+          setErr("");
+          card.querySelectorAll(".host-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+
+          if (tab === "password") {
+            body.innerHTML = `
+              <div class="host-field"><label for="m-email">E-mail</label><input id="m-email" type="email" autocomplete="username" placeholder="boutique@exemple.fr"></div>
+              <div class="host-field"><label for="m-pass">Mot de passe</label><input id="m-pass" type="password" autocomplete="current-password"></div>
+              <div class="host-actions">
+                <button type="button" class="host-btn host-btn-sec" id="m-cancel">Annuler</button>
+                <button type="button" class="host-btn host-btn-pri" id="m-submit">Se connecter</button>
+              </div>`;
+            const email = body.querySelector("#m-email");
+            const pass = body.querySelector("#m-pass");
+            const btn = body.querySelector("#m-submit");
+            email.focus();
+            body.querySelector("#m-cancel").onclick = closeModal;
+            const submit = async () => {
+              btn.disabled = true; setErr("");
+              const res = await api.merchantLogin(email.value.trim(), pass.value);
+              btn.disabled = false;
+              if (res?.ok) { closeModal(); showToast(`Connecté · ${res.shopName || "caisse.bzh"}`); }
+              else setErr(res?.message || res?.error || "E-mail ou mot de passe refusé");
+            };
+            btn.onclick = submit;
+            pass.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+          } else if (tab === "otp") {
+            let challengeId = "";
+            body.innerHTML = `
+              <div class="host-field"><label for="m-phone">Numéro de mobile</label><input id="m-phone" type="tel" placeholder="06 12 34 56 78"></div>
+              <div class="host-field hidden" id="m-code-wrap"><label for="m-otp">Code reçu par SMS (6 chiffres)</label><input id="m-otp" inputmode="numeric" maxlength="6" placeholder="123456"></div>
+              <div class="host-actions">
+                <button type="button" class="host-btn host-btn-sec" id="m-cancel">Annuler</button>
+                <button type="button" class="host-btn host-btn-pri" id="m-otp-btn">Recevoir un code</button>
+              </div>`;
+            const phone = body.querySelector("#m-phone");
+            const codeWrap = body.querySelector("#m-code-wrap");
+            const otp = body.querySelector("#m-otp");
+            const btn = body.querySelector("#m-otp-btn");
+            phone.focus();
+            body.querySelector("#m-cancel").onclick = closeModal;
+            btn.onclick = async () => {
+              btn.disabled = true; setErr("");
+              if (!challengeId) {
+                const r = await api.merchantOtpRequest(phone.value.trim());
+                btn.disabled = false;
+                if (r?.ok && r.challengeId) {
+                  challengeId = r.challengeId;
+                  codeWrap.classList.remove("hidden");
+                  btn.textContent = "Valider le code";
+                  otp.focus();
+                } else setErr(r?.error || "Envoi du SMS impossible");
+              } else {
+                const r = await api.merchantOtpVerify(challengeId, otp.value.trim());
+                btn.disabled = false;
+                if (r?.ok) { closeModal(); showToast(`Connecté · ${r.shopName || "caisse.bzh"}`); }
+                else setErr(r?.error || "Code invalide");
+              }
+            };
+          } else if (tab === "device") {
+            body.innerHTML = `
+              <p class="sub">Générez un code à valider depuis votre téléphone déjà connecté sur <strong>caisse.bzh</strong> (idéal avec double authentification).</p>
+              <div id="m-dev-code" class="host-code">…</div>
+              <p id="m-dev-url" class="sub" style="text-align:center;"></p>
+              <div class="host-actions">
+                <button type="button" class="host-btn host-btn-sec" id="m-cancel">Annuler</button>
+              </div>`;
+            body.querySelector("#m-cancel").onclick = closeModal;
+            (async () => {
+              const r = await api.merchantDeviceStart();
+              if (!r?.ok) { setErr(r?.error || "Impossible d'initier l'appairage"); return; }
+              body.querySelector("#m-dev-code").textContent = r.userCode || r.code || "—";
+              body.querySelector("#m-dev-url").textContent = r.verifyUrl || "https://caisse.bzh/app/appareil";
+              devicePollTimer = setInterval(async () => {
+                const p = await api.merchantDevicePoll(r.deviceCode);
+                if (p?.status === "approved" && p.claimToken) {
+                  clearInterval(devicePollTimer);
+                  devicePollTimer = null;
+                  const c = await api.merchantDeviceClaim(p.claimToken);
+                  if (c?.ok) { closeModal(); showToast(`Connecté · ${c.shopName || "caisse.bzh"}`); }
+                  else setErr(c?.error || "Échec de finalisation");
+                } else if (p?.status === "denied" || p?.status === "expired") {
+                  clearInterval(devicePollTimer);
+                  devicePollTimer = null;
+                  setErr(p.status === "denied" ? "Demande refusée" : "Code expiré");
+                }
+              }, 2200);
+            })();
           }
         };
-        btn.onclick = submit;
-        pass.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+
+        card.querySelectorAll(".host-tabs button").forEach((b) => {
+          b.onclick = () => renderTab(b.dataset.tab);
+        });
+        renderTab(initialTab);
       },
     });
   }
@@ -608,12 +1007,7 @@
 
   // ── Remote Support Banner + 60fps ManageCollab Cursor Overlay + WebRTC ──
   const ctx = rsCanvas.getContext("2d");
-  const overlayState = {
-    cursor: null, // { x, y, visible, laser, name, color, at }
-    ripples: [],  // { x, y, color, at }
-    annotations: [], // { kind, x1, y1, x2, y2, color, at, ttlMs }
-    raf: 0,
-  };
+  const overlayState = { cursor: null, ripples: [], annotations: [], raf: 0 };
   let rtcPc = null;
   let rtcStream = null;
 
@@ -631,7 +1025,6 @@
     const h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
 
-    // Draw fading ink annotations (default 4.4s)
     overlayState.annotations = overlayState.annotations.filter((a) => now - a.at < a.ttlMs);
     for (const a of overlayState.annotations) {
       const alpha = Math.max(0, 1 - (now - a.at) / a.ttlMs);
@@ -644,9 +1037,8 @@
       if (a.kind === "rect") {
         ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
       } else if (a.kind === "circle") {
-        const r = Math.hypot(x2 - x1, y2 - y1);
         ctx.beginPath();
-        ctx.arc(x1, y1, r, 0, Math.PI * 2);
+        ctx.arc(x1, y1, Math.hypot(x2 - x1, y2 - y1), 0, Math.PI * 2);
         ctx.stroke();
       } else {
         ctx.beginPath();
@@ -657,7 +1049,6 @@
       ctx.restore();
     }
 
-    // Click ripples
     overlayState.ripples = overlayState.ripples.filter((r) => now - r.at < 520);
     for (const r of overlayState.ripples) {
       const t = (now - r.at) / 520;
@@ -671,42 +1062,29 @@
       ctx.restore();
     }
 
-    // ManageCollab pointer arrow + colored name pill (or red laser dot)
     const c = overlayState.cursor;
     if (c && c.visible && now - c.at < 12_000) {
-      const px = c.x * w;
-      const py = c.y * h;
+      const px = c.x * w, py = c.y * h;
       ctx.save();
       if (c.laser) {
         ctx.fillStyle = "rgba(239, 68, 68, 0.28)";
-        ctx.beginPath();
-        ctx.arc(px, py, 16, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(px, py, 16, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = "#ef4444";
-        ctx.beginPath();
-        ctx.arc(px, py, 6, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.fillStyle = c.color || "#0369a1";
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px, py + 19);
-        ctx.lineTo(px + 5.5, py + 14.5);
-        ctx.lineTo(px + 13.5, py + 14.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        ctx.moveTo(px, py); ctx.lineTo(px, py + 19); ctx.lineTo(px + 5.5, py + 14.5); ctx.lineTo(px + 13.5, py + 14.5);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
       }
       if (c.name) {
         ctx.font = '600 12px "Instrument Sans", sans-serif';
         const tw = ctx.measureText(c.name).width;
         const bx = px + 14, by = py + 16, bw = tw + 14, bh = 22;
         ctx.fillStyle = c.color || "#0369a1";
-        ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 999);
-        ctx.fill();
+        ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 999); ctx.fill();
         ctx.fillStyle = "#ffffff";
         ctx.fillText(c.name, bx + 7, by + 15);
       }
@@ -767,7 +1145,6 @@
       await rtcPc.setLocalDescription(offer);
       api.remoteSupportSignal({ type: "rtc_offer", sdp: offer.sdp });
     } catch {
-      // Fallback JPEG frames remain active automatically on the main process.
       stopWebRtc();
     }
   }
@@ -820,6 +1197,13 @@
 
   api.onFrame((frame) => mountFrame(frame));
   api.onToast((msg) => showToast(msg));
+  api.onTheme?.((theme) => {
+    currentTheme = theme === "dark" ? "dark" : "light";
+    document.body.classList.toggle("dark", currentTheme === "dark");
+    prevMainTuple = null;
+    prevDialogTuple = null;
+    api.resize({ width: window.innerWidth, dark: currentTheme === "dark" });
+  });
   api.onModal(async (modal) => {
     if (modal === "merchant" || modal === "sync") openMerchantModal();
     else if (modal === "shops") {
@@ -836,17 +1220,18 @@
     if (latestRemoteState.active) resizeOverlayCanvas();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      api.resize({ width: window.innerWidth, dark: window.matchMedia("(prefers-color-scheme: dark)").matches });
+      api.resize({ width: window.innerWidth, dark: currentTheme === "dark" });
     }, 120);
   });
 
-  // Boot the Pure AOT native worker immediately on load
+  // Boot the Pure AOT native worker immediately in crisp warm light theme
   (async () => {
     try {
-      const res = await api.boot({
-        width: window.innerWidth,
-        dark: window.matchMedia("(prefers-color-scheme: dark)").matches,
-      });
+      const res = await api.boot({ width: window.innerWidth, dark: false });
+      if (res?.theme === "dark") {
+        currentTheme = "dark";
+        document.body.classList.add("dark");
+      }
       if (res?.images) embeddedImages = res.images;
       if (res?.frame) mountFrame(res.frame);
     } catch (err) {

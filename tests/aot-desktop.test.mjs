@@ -116,6 +116,29 @@ test("MerchantBridge enforces API allowlist, encrypted vault round-trip, and SWR
     // Signed-out requests must fail closed
     const denied = await bridge.handle({ op: "merchant/api", path: "/api/clients", method: "GET" });
     assert.equal(denied.error, "signed_out");
+
+    // Offline draft queue persists saveTicket on network drop and flushes on reconnect
+    let online = false;
+    let posted = 0;
+    const bridge2 = new MerchantBridge({
+      dataDir: dir,
+      safeStorage: fakeSafe,
+      fetchImpl: async () => {
+        if (!online) throw new Error("ECONNREFUSED");
+        posted++;
+        return { status: 200, headers: new Headers({ "content-type": "application/json" }), text: async () => '{"ok":true}' };
+      },
+    });
+    bridge2.session = { cookie: "inkadmin_session=a.b", shop: "shop_demo", ready: true, allowed: new Set(["shop_demo"]), summary: {} };
+    const queued = await bridge2.handle({ op: "merchant/register", payload: { op: "saveTicket", id: "tk_1" } });
+    assert.equal(queued.data.j.offlineQueued, true);
+    assert.equal(bridge2.statusSummary().pendingQueue, 1);
+
+    online = true;
+    const flushed = await bridge2.flushOfflineQueue();
+    assert.equal(flushed, 1);
+    assert.equal(posted, 1);
+    assert.equal(bridge2.statusSummary().pendingQueue, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

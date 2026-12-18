@@ -87,12 +87,31 @@ export class MerchantBridge {
     this.cacheFile = path.join(dataDir, "merchant-get-cache.json");
     this.checkpointFile = path.join(dataDir, "training-checkpoint.json");
     this.tpeFile = path.join(dataDir, "tpe-config.json");
+    this.draftQueueFile = path.join(dataDir, "offline-draft-queue.json");
     this.session = null; // { cookie, grant, staffId, shop, posPath, context, allowed, expiresAtMs, summary, offlineCached }
     this.getCache = new Map();
+    this.draftQueue = this.#loadDraftQueue();
+    this.flushingQueue = false;
     this.lastSealedPrint = null;
     this.networkOffline = false;
     this.terminalId = this.#loadOrCreateTerminalId();
     this.#loadDiskGetCache();
+  }
+
+  #loadDraftQueue() {
+    try {
+      if (!existsSync(this.draftQueueFile)) return [];
+      const arr = JSON.parse(readFileSync(this.draftQueueFile, "utf8"));
+      return Array.isArray(arr) ? arr.slice(0, 200) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  #saveDraftQueue() {
+    try {
+      writeAtomic(this.draftQueueFile, JSON.stringify(this.draftQueue.slice(0, 200)));
+    } catch {}
   }
 
   #loadOrCreateTerminalId() {
@@ -254,7 +273,7 @@ export class MerchantBridge {
   }
 
   statusSummary() {
-    if (!this.active()) return { active: false };
+    if (!this.active()) return { active: false, pendingQueue: 0 };
     return {
       active: true,
       shopId: this.session.shop,
@@ -262,6 +281,7 @@ export class MerchantBridge {
       shops: this.session.summary?.shops || [],
       staffName: this.session.summary?.staff?.name || "",
       offline: this.networkOffline || !!this.session.offlineCached,
+      pendingQueue: this.draftQueue.filter((q) => q.shopId === this.session.shop).length,
     };
   }
 
@@ -419,6 +439,147 @@ export class MerchantBridge {
     this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
     this.onStatusChange?.(this.statusSummary());
     return { ok: true, ...hydrated };
+  }
+
+  async otpRequest(phone) {
+    try {
+      const res = await this.#send(null, OTP_REQUEST_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ phone: String(phone || "").trim() }),
+      });
+      const j = JSON.parse(res.text || "{}");
+      if (!j?.ok || !j.challengeId) return { ok: false, error: j?.error || "sms_unavailable" };
+      return { ok: true, challengeId: String(j.challengeId) };
+    } catch {
+      return { ok: false, error: "network" };
+    }
+  }
+
+  async otpVerify(challengeId, code) {
+    const state = {
+      cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "",
+      allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false,
+    };
+    try {
+      const res = await this.#send(state, OTP_VERIFY_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ challengeId: String(challengeId || ""), code: String(code || "").trim() }),
+      });
+      const j = JSON.parse(res.text || "{}");
+      if (!j?.ok || !state.cookie) return { ok: false, error: j?.error || "invalid_code" };
+      const hydrated = await this.#hydrate(state);
+      state.ready = true;
+      state.summary = hydrated.summary;
+      this.session = state;
+      this.networkOffline = false;
+      this.saveSession(state);
+      this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+      this.onStatusChange?.(this.statusSummary());
+      return { ok: true, ...hydrated };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || "network") };
+    }
+  }
+
+  async deviceStart() {
+    try {
+      const res = await this.#send(null, DEVICE_START_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ platform: "desktop", terminalId: this.terminalId }),
+      });
+      const j = JSON.parse(res.text || "{}");
+      if (!j?.ok) return { ok: false, error: j?.error || "unavailable" };
+      return {
+        ok: true,
+        deviceCode: String(j.deviceCode || j.id || ""),
+        userCode: String(j.userCode || j.code || ""),
+        verifyUrl: String(j.verifyUrl || j.url || `${CAISSE_ORIGIN}/app/appareil`),
+      };
+    } catch {
+      return { ok: false, error: "network" };
+    }
+  }
+
+  async devicePoll(deviceCode) {
+    try {
+      const res = await this.#send(null, `${DEVICE_POLL_PATH}?deviceCode=${encodeURIComponent(String(deviceCode || ""))}`, {
+        headers: { Accept: "application/json" },
+      });
+      const j = JSON.parse(res.text || "{}");
+      return {
+        status: String(j.status || "pending"),
+        claimToken: j.claimToken ? String(j.claimToken) : "",
+      };
+    } catch {
+      return { status: "pending", claimToken: "" };
+    }
+  }
+
+  async deviceClaim(claimToken) {
+    const state = {
+      cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "",
+      allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false,
+    };
+    try {
+      const res = await this.#send(state, DEVICE_CLAIM_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ claimToken: String(claimToken || "") }),
+      });
+      const j = JSON.parse(res.text || "{}");
+      if (!j?.ok || !state.cookie) return { ok: false, error: j?.error || "expired" };
+      const hydrated = await this.#hydrate(state);
+      state.ready = true;
+      state.summary = hydrated.summary;
+      this.session = state;
+      this.networkOffline = false;
+      this.saveSession(state);
+      this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+      this.onStatusChange?.(this.statusSummary());
+      return { ok: true, ...hydrated };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || "network") };
+    }
+  }
+
+  async flushOfflineQueue() {
+    if (this.flushingQueue || !this.active() || !this.draftQueue.length) return 0;
+    this.flushingQueue = true;
+    let flushed = 0;
+    try {
+      const remaining = [];
+      for (const item of this.draftQueue) {
+        if (item.shopId !== this.session.shop) {
+          remaining.push(item);
+          continue;
+        }
+        try {
+          const res = await this.#send(this.session, REGISTER_PATH, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify(item.payload),
+          });
+          if (res.status >= 200 && res.status < 500) {
+            flushed++;
+            this.networkOffline = false;
+          } else {
+            remaining.push(item);
+          }
+        } catch {
+          this.networkOffline = true;
+          remaining.push(item);
+        }
+      }
+      this.draftQueue = remaining;
+      this.#saveDraftQueue();
+      if (flushed > 0) this.onStatusChange?.(this.statusSummary());
+    } finally {
+      this.flushingQueue = false;
+    }
+    return flushed;
   }
 
   async refreshSavedLive() {
@@ -616,6 +777,12 @@ export class MerchantBridge {
         return { data: { status: res.status, j: j || { ok: false } } };
       } catch {
         this.networkOffline = true;
+        if (["saveTicket", "moveTicket", "voidTicket"].includes(String(payload.op))) {
+          this.draftQueue.push({ shopId: this.session.shop, payload, at: Date.now() });
+          this.#saveDraftQueue();
+          this.onStatusChange?.(this.statusSummary());
+          return { data: { status: 200, j: { ok: true, offlineQueued: true } } };
+        }
         return { data: { status: 0, j: { ok: false, error: "network" } } };
       }
     }
