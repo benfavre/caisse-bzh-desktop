@@ -99,7 +99,8 @@ async function ensurePerry() {
   const archiveFile = path.join(sdkBase, spec.name);
   writeFileSync(archiveFile, buf);
   if (spec.name.endsWith(".zip")) {
-    execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -Force -Path '${archiveFile}' -DestinationPath '${targetDir}'`], { stdio: "inherit" });
+    // Windows 10+/Server 2022+ ships bsdtar (`tar.exe`), avoiding PowerShell Expand-Archive .NET overload bugs.
+    execFileSync("tar", ["-xf", archiveFile, "-C", targetDir], { stdio: "inherit" });
   } else {
     execFileSync("tar", ["-xzf", archiveFile, "-C", targetDir], { stdio: "inherit" });
   }

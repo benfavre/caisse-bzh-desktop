@@ -109,9 +109,86 @@
     bufferedTimer = setTimeout(() => { flushBufferedEdit(); }, delay);
   }
 
+  async function handleHostButton(actKey) {
+    if (actKey === "host:sync") {
+      openMerchantModal();
+      return true;
+    }
+    if (actKey === "host:staff") {
+      const st = await api.merchantStatus();
+      if (st?.active) openPinModal();
+      else openMerchantModal();
+      return true;
+    }
+    if (actKey === "host:shops") {
+      const st = await api.merchantStatus();
+      if (st?.active && (st.shops || []).length > 1) openShopsModal(st.shops);
+      else openMerchantModal();
+      return true;
+    }
+    if (actKey === "host:tpe") {
+      openTpeModal();
+      return true;
+    }
+    if (actKey === "host:scan") {
+      const searchEl = document.querySelector("#menu-search-input");
+      if (searchEl) searchEl.focus();
+      showToast("Scannez avec une douchette USB ou saisissez un code-barres");
+      return true;
+    }
+    if (actKey === "host:journal") {
+      const salesBtn = document.querySelector('[data-act="tab:floor"]');
+      if (salesBtn) salesBtn.click();
+      else showToast("Consultez vos tickets dans l’onglet Ventes");
+      return true;
+    }
+    if (actKey === "host:settings") {
+      openToolsModal();
+      return true;
+    }
+    if (actKey === "host:printer" || actKey === "host:netprint" || actKey === "host:drawer" || actKey === "host:labels") {
+      api.openPreferences?.("printers");
+      return true;
+    }
+    return false;
+  }
+
+  async function openToolsModal() {
+    const st = await api.merchantStatus();
+    const isDark = currentTheme === "dark";
+    showModal(`
+      <h2>Outils & réglages</h2>
+      <p class="sub">${st?.active ? `Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>` : "Mode formation local — connectez votre boutique pour synchroniser."}</p>
+      <div class="modal-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;">
+        <button type="button" class="btn-primary" id="tl-merchant">${st?.active ? "Compte boutique" : "Connexion boutique"}</button>
+        <button type="button" class="btn-ghost" id="tl-theme">${isDark ? "Passer en thème clair" : "Passer en thème sombre"}</button>
+        <button type="button" class="btn-ghost" id="tl-tpe">Terminal carte (TPE)</button>
+        <button type="button" class="btn-ghost" id="tl-rs">Téléassistance</button>
+      </div>
+      <div class="modal-actions" style="margin-top:12px;">
+        <button type="button" class="btn-ghost" id="tl-close">Fermer</button>
+      </div>
+    `, (card) => {
+      card.querySelector("#tl-close").onclick = closeModal;
+      card.querySelector("#tl-merchant").onclick = () => openMerchantModal();
+      card.querySelector("#tl-tpe").onclick = () => openTpeModal();
+      card.querySelector("#tl-rs").onclick = () => openRemoteSupportModal();
+      card.querySelector("#tl-theme").onclick = () => {
+        const next = currentTheme === "dark" ? "light" : "dark";
+        currentTheme = next;
+        document.body.classList.toggle("dark", next === "dark");
+        try { localStorage.setItem("caisse.prism.theme.v1", JSON.stringify(next)); } catch {}
+        api.resize({ width: window.innerWidth, dark: next === "dark" });
+        closeModal();
+        showToast(next === "dark" ? "Thème sombre activé" : "Thème clair activé");
+      };
+    });
+  }
+
   async function triggerBoundClick(el) {
     if (!el || el.disabled || el.closest("[inert]")) return;
     const actKey = el.getAttribute("data-act") || "";
+    if (actKey.startsWith("host:") && await handleHostButton(actKey)) return;
     let idx = typeof el._prismActionIndex === "number" ? el._prismActionIndex : -1;
     const flushed = await flushBufferedEdit();
     if (flushed) {
