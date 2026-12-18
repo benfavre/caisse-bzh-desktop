@@ -24,15 +24,23 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #f5f6f2;
-  color: #132f28;
+  background: #fbf7ee;
+  color: #0e1b28;
   font-family: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
+body.dark {
+  background: #0f171c;
+  color: #eef3f5;
+}
 input, textarea, select {
   user-select: text;
   font-family: inherit;
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible {
+  outline: 2px solid #116450;
+  outline-offset: 1px;
 }
 button {
   font-family: inherit;
@@ -40,12 +48,25 @@ button {
   border: none;
   background: transparent;
   color: inherit;
+  transition: transform 80ms ease, filter 100ms ease, box-shadow 120ms ease;
+}
+button:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+button:active:not(:disabled) {
+  transform: scale(0.985);
 }
 button:disabled {
   cursor: default;
   opacity: 0.55;
 }
 .hidden { display: none !important; }
+
+/* Subtle native scrollbars */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(14, 27, 40, 0.16); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(14, 27, 40, 0.28); }
 
 .app-root {
   width: 100%;
@@ -93,6 +114,14 @@ body.rs-active .app-root {
 .app-root button.prod {
   align-items: stretch;
 }
+.app-root button.prod:hover:not(:disabled) {
+  filter: none;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(14, 27, 40, 0.12) !important;
+}
+.app-root button.prod:active:not(:disabled) {
+  transform: scale(0.98);
+}
 .app-root .cats {
   display: flex;
   flex-wrap: nowrap;
@@ -111,15 +140,22 @@ body.rs-active .app-root {
 .app-root svg {
   flex-shrink: 0;
 }
+.app-root input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .app-root .prism-dialog-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(15, 29, 25, 0.52);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 40;
   padding: 20px;
+  animation: prismFadeIn 110ms ease-out;
 }
 .app-root .prism-dialog-surface {
   max-width: min(760px, 94vw);
@@ -127,7 +163,17 @@ body.rs-active .app-root {
   overflow: auto;
   border-radius: 16px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
+  animation: prismPopIn 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+@keyframes prismFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes prismPopIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 .app-root .prism-img {
   display: block;
   width: 100%;
@@ -163,7 +209,7 @@ body.rs-active .app-root {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: #f5f6f2;
+  background: #fbf7ee;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -214,18 +260,20 @@ body.rs-active .app-root {
   inset: 0;
   z-index: 80;
   background: rgba(16, 40, 34, 0.56);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
 }
 .host-card {
-  width: min(460px, 94vw);
+  width: min(480px, 94vw);
   background: #ffffff;
   color: #132f28;
   border-radius: 18px;
   padding: 24px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3);
+  animation: prismPopIn 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .host-card h2 {
   margin: 0 0 6px;
@@ -234,10 +282,31 @@ body.rs-active .app-root {
   color: #103830;
 }
 .host-card p.sub {
-  margin: 0 0 16px;
+  margin: 0 0 14px;
   font-size: 13px;
   color: #586e67;
   line-height: 1.45;
+}
+.host-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  background: #f1f5f3;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+.host-tabs button {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4b5f58;
+}
+.host-tabs button.active {
+  background: #ffffff;
+  color: #103830;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 .host-field {
   margin-bottom: 12px;
@@ -316,7 +385,7 @@ body.rs-active .app-root {
   background: #116450;
   color: #ffffff;
 }
-.host-btn-pri:hover { background: #0d4f3f; }
+.host-btn-pri:hover { background: #0d4f3f; filter: none; }
 .host-btn-sec {
   background: #eef2f0;
   color: #132f28;

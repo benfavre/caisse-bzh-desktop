@@ -52,6 +52,8 @@ let remoteSupport = null;
 let journal = null;
 let targets = null;
 let currentFrame = null;
+let currentTheme = "light";
+let workerRecovering = false;
 
 if (process.platform === "win32" && !process.windowsStore) app.setAppUserModelId("bzh.caisse.desktop");
 
@@ -194,6 +196,39 @@ async function printDemo(parent = win, pdf = false, pattern = null) {
   }
 }
 
+function escapeReceiptHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function buildThermalReceiptHtml(doc) {
+  const lines = Array.isArray(doc.lines) ? doc.lines : [];
+  const rows = lines.map((l) => {
+    const qty = l.qty != null ? `${l.qty}× ` : "";
+    const name = escapeReceiptHtml(l.name || l.label || "Article");
+    const price = escapeReceiptHtml(l.totalFormatted || l.priceFormatted || "");
+    return `<tr><td>${qty}${name}</td><td style="text-align:right;white-space:nowrap;">${price}</td></tr>`;
+  }).join("");
+  const total = escapeReceiptHtml(doc.totalFormatted || doc.total || "");
+  const header = escapeReceiptHtml(doc.shopName || doc.header || "caisse.bzh");
+  const num = escapeReceiptHtml(doc.number || doc.ticketNo || "");
+  const date = escapeReceiptHtml(doc.printedAt || doc.date || new Date().toLocaleString("fr-FR"));
+  const footer = escapeReceiptHtml(doc.footer || "Merci de votre visite !");
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    body{font-family:monospace;font-size:12px;width:72mm;margin:0;padding:4mm;color:#000;}
+    h1{font-size:15px;text-align:center;margin:0 0 4px;}
+    .meta{text-align:center;font-size:11px;margin-bottom:8px;border-bottom:1px dashed #000;padding-bottom:6px;}
+    table{width:100%;border-collapse:collapse;} td{padding:2px 0;vertical-align:top;}
+    .tot{margin-top:8px;border-top:1px dashed #000;padding-top:6px;display:flex;justify-content:space-between;font-weight:700;font-size:14px;}
+    .foot{text-align:center;margin-top:10px;font-size:11px;}
+  </style></head><body>
+    <h1>${header}</h1>
+    <div class="meta">${num ? `Ticket ${num}<br>` : ""}${date}</div>
+    <table>${rows}</table>
+    ${total ? `<div class="tot"><span>TOTAL TTC</span><span>${total}</span></div>` : ""}
+    <div class="foot">${footer}</div>
+  </body></html>`;
+}
+
 async function printSealedReceipt(printDoc, { auto = false } = {}) {
   if (!printDoc) {
     if (!auto) sendToast("Aucun ticket scellé récent à imprimer");
@@ -207,7 +242,22 @@ async function printSealedReceipt(printDoc, { auto = false } = {}) {
       return;
     }
   }
-  if (!auto) sendToast("Ticket prêt · configurez une imprimante dans Réglages du poste");
+  // OS-driver thermal receipt fallback (Star TSP100, Epson driver, PDF/dialog)
+  if (!auto || settings.printer) {
+    const opts = printOptions(settings, printers);
+    const w = new BrowserWindow({ show: false, width: 320, height: 640, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      const html = typeof printDoc.html === "string" ? printDoc.html : buildThermalReceiptHtml(printDoc);
+      await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+      const r = await new Promise((resolve) => w.webContents.print(opts, (ok, reason) => resolve({ ok, reason })));
+      if (r.ok) sendToast(opts.silent ? `Ticket envoyé à ${opts.deviceName}` : "Ticket imprimé");
+      else if (r.reason && r.reason !== "cancelled") sendToast(`Échec impression : ${r.reason}`);
+    } catch (e) {
+      log.warn("receipt html print", e);
+    } finally {
+      if (!w.isDestroyed()) w.destroy();
+    }
+  }
 }
 
 function diagnostics() {
@@ -347,6 +397,13 @@ async function buildMenu() {
       label: "Affichage",
       submenu: [
         { role: "togglefullscreen", label: "Plein écran" },
+        {
+          label: "Thème",
+          submenu: [
+            { label: "Clair (parchemin caisse.bzh)", type: "radio", checked: currentTheme === "light", click: () => { currentTheme = "light"; win?.webContents.send("aot:theme", "light"); buildMenu(); } },
+            { label: "Sombre", type: "radio", checked: currentTheme === "dark", click: () => { currentTheme = "dark"; win?.webContents.send("aot:theme", "dark"); buildMenu(); } },
+          ],
+        },
         { type: "separator" },
         { label: "Zoom actuel · " + Math.round(settings.zoom * 100) + " %", enabled: false },
         { label: "Agrandir", enabled: settings.zoom < 3, accelerator: "CmdOrCtrl+=", click: () => setZoom(settings.zoom + 0.1) },
@@ -547,7 +604,35 @@ app.whenReady().then(async () => {
     },
     onError: (err) => {
       log.error("AOT worker error", err);
-      sendToast("Redémarrage du moteur AOT…");
+      if (workerRecovering || !win || win.isDestroyed()) return;
+      workerRecovering = true;
+      sendToast("Redémarrage automatique du moteur AOT…");
+      setTimeout(async () => {
+        try {
+          const [w] = win && !win.isDestroyed() ? win.getContentSize() : [1366];
+          await aotWorker.setViewport(w || 1366, currentTheme === "dark");
+          const tpeConfig = merchant.loadTpeConfig();
+          const initEv = {
+            tab: 0,
+            trainingTools: true,
+            tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
+            tpeConfig,
+            printerConfig: printerConfigSnapshot(),
+          };
+          const cached = merchant.restoreCachedForInstantBoot();
+          if (cached) initEv.merchantBoot = cached.boot;
+          else {
+            const cp = merchant.loadTrainingCheckpoint();
+            if (cp) initEv.restore = cp;
+          }
+          await aotWorker.dispatch(initEv);
+          sendToast("Moteur AOT restauré");
+        } catch (e) {
+          log.error("AOT worker recovery failed", e);
+        } finally {
+          workerRecovering = false;
+        }
+      }, 300);
     },
   });
 
@@ -601,7 +686,7 @@ app.whenReady().then(async () => {
         }
       }).catch(() => {});
     }
-    return { frame, images: meta.images || {} };
+    return { frame, images: meta.images || {}, theme: currentTheme };
   });
 
   ipcMain.handle("aot:resize", async (event, vp) => {
@@ -649,6 +734,37 @@ app.whenReady().then(async () => {
     }
     return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
   });
+  ipcMain.handle("merchant:otp-request", (event, phone) => { trustedRenderer(event); return merchant.otpRequest(phone); });
+  ipcMain.handle("merchant:otp-verify", async (event, { challengeId, code }) => {
+    trustedRenderer(event);
+    const res = await merchant.otpVerify(challengeId, code);
+    if (res.ok) {
+      const tpeConfig = merchant.loadTpeConfig();
+      await aotWorker.dispatch({
+        merchantBoot: res.boot,
+        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
+        tpeConfig,
+        printerConfig: printerConfigSnapshot(),
+      });
+    }
+    return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
+  });
+  ipcMain.handle("merchant:device-start", (event) => { trustedRenderer(event); return merchant.deviceStart(); });
+  ipcMain.handle("merchant:device-poll", (event, deviceCode) => { trustedRenderer(event); return merchant.devicePoll(deviceCode); });
+  ipcMain.handle("merchant:device-claim", async (event, claimToken) => {
+    trustedRenderer(event);
+    const res = await merchant.deviceClaim(claimToken);
+    if (res.ok) {
+      const tpeConfig = merchant.loadTpeConfig();
+      await aotWorker.dispatch({
+        merchantBoot: res.boot,
+        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
+        tpeConfig,
+        printerConfig: printerConfigSnapshot(),
+      });
+    }
+    return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
+  });
   ipcMain.handle("merchant:switch-shop", async (event, shopId) => {
     trustedRenderer(event);
     const res = await merchant.switchShop(shopId);
@@ -680,8 +796,9 @@ app.whenReady().then(async () => {
     trustedRenderer(event);
     const res = await merchant.refreshSavedLive();
     if (res.ok) {
+      const flushed = await merchant.flushOfflineQueue();
       await aotWorker.dispatch({ merchantRefresh: res.boot });
-      sendToast("Synchronisation terminée");
+      sendToast(flushed > 0 ? `Synchronisation terminée (${flushed} brouillon(s) envoyé(s))` : "Synchronisation terminée");
     } else {
       sendToast("Synchronisation impossible (hors ligne)");
     }
@@ -751,6 +868,10 @@ app.whenReady().then(async () => {
     };
     setTimeout(checkManual, 15_000).unref?.();
   }
+
+  setInterval(() => {
+    if (merchant?.active() && net.isOnline()) merchant.flushOfflineQueue().catch(() => {});
+  }, 30_000).unref?.();
 
   setInterval(() => {
     if (controller.snapshot().phase !== "ready") return;
