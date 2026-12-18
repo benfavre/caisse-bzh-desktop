@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jDYSQtWPujlP3QPwMhEseVdxIhpcvxAvBNSA4mdGVo4='; style-src 'unsafe-inline'">
+<title>Étiquette de prix · TEST</title>
+<style>
+  @page{margin:0}
+  *{box-sizing:border-box}
+  body{margin:0;background:#fff;color:#000;font-family:Arial,sans-serif}
+  main{position:absolute;overflow:hidden;text-align:center;display:flex;align-items:center;justify-content:center;flex-direction:column;container-type:size}
+  strong{font-size:min(12cqh,8cqw);line-height:1.15}
+  b{font-size:min(21cqh,12cqw);line-height:1.2}
+  small{font-size:9cqh;letter-spacing:.07em}
+  svg{width:95%;height:38%;max-width:48mm;display:block}
+  #grid{position:absolute;inset:1mm;border:.24mm solid black}
+  #grid:before,#grid:after{content:"";position:absolute;background:black}
+  #grid:before{left:50%;top:0;width:.2mm;height:100%}
+  #grid:after{top:50%;left:0;height:.2mm;width:100%}
+  #grid span{position:absolute;left:1mm;top:1mm;font-size:8cqh;font-weight:bold}
+  #grid em{position:absolute;bottom:2mm;right:2mm;width:10mm;border:solid black;border-width:0 .25mm .25mm;font:normal 7cqh Arial}
+  @media screen{body{overflow:hidden;display:grid;place-items:center;min-height:100vh;background:#e8eff5}main{background:white;box-shadow:0 2px 6px #102a4322}}
+</style>
+
+</head>
+<body>
+<main>
+  <strong>TEST · Mug en grès</strong>
+  <b>12,90 €</b>
+  <svg aria-label="Code-barres de test EAN-13" viewBox="0 0 119 32" shape-rendering="crispEdges" preserveAspectRatio="none"><path/></svg>
+  <small>2 000000 000015</small>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+const label = document.querySelector("main");
+const width = Number(params.get("width"));
+const height = Number(params.get("height"));
+label.style.width = width + "mm";
+label.style.height = height + "mm";
+if (params.has("preview")) {
+  const size = () => { label.style.transform = "scale(" + Math.min((innerWidth - 14) / label.offsetWidth, (innerHeight - 14) / label.offsetHeight) + ")"; };
+  window.addEventListener("resize", size);
+  size();
+} else {
+  label.style.left = Number(params.get("left")) + "mm";
+  label.style.top = Number(params.get("top")) + "mm";
+}
+if (params.get("pattern") === "grid") {
+  label.innerHTML = '<div id="grid"><span>TEST</span><em>10 mm</em></div>';
+} else {
+  // Synthetic EAN-13 2000000000015, encoded by the stock screen's barcode
+  // library. Keep 12 white modules on either side of the 95 data modules.
+  const bits = "10100011010001101010011101001110001101010011101010111001011100101110010111001011001101001110101";
+  const bars = Array.from(bits.matchAll(/1+/g), m => "M" + (12 + m.index) + " 0h" + m[0].length + "v32h-" + m[0].length + "z");
+  document.querySelector("path").setAttribute("d", bars.join(""));
+}
+</script>
+</body>
+</html>
