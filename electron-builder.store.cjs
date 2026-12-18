@@ -20,7 +20,7 @@ if (!preparation && (identityName.includes("Preparation") || publisher.includes(
   throw new Error("A provisional identity cannot be used for a final Store build.");
 }
 
-const base = require("./electron-builder.config.cjs");
+const base = require("./electron-builder.base.cjs");
 module.exports = {
   ...base,
   directories: { ...base.directories, output: "release/store" },

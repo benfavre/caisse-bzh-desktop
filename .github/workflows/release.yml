@@ -31,6 +31,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
+      WINDOWS_SIGNING_PROFILE: ${{ matrix.platform == 'windows' && vars.WINDOWS_SIGNING_PROFILE || '' }}
+      WINDOWS_SIGNING_PUBLISHER: ${{ matrix.platform == 'windows' && vars.WINDOWS_SIGNING_PUBLISHER || '' }}
       VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.verification_only && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +90,9 @@ jobs:
         env:
           CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && vars.WINDOWS_SIGNING_PROFILE && secrets.WINDOWS_AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && vars.WINDOWS_SIGNING_PROFILE && secrets.WINDOWS_AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && vars.WINDOWS_SIGNING_PROFILE && secrets.WINDOWS_AZURE_CLIENT_SECRET || '' }}
           WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && secrets.APPLE_ID || '' }}

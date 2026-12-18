@@ -11,6 +11,9 @@ $uninstall = Join-Path $folder 'Uninstall caisse.bzh.exe'
 if (Test-Path $folder) { throw 'Expected an empty test machine.' }
 $app = $null
 try {
+  if ($env:WINDOWS_SIGNING_PUBLISHER) {
+    ./scripts/verify-windows-signature.ps1 -Path $setup -Publisher $env:WINDOWS_SIGNING_PUBLISHER
+  }
   # NSIS requires an unquoted /D option at the very end.
   $installer = Start-Process $setup -ArgumentList "/S /D=$folder" -Wait -PassThru
   if ($installer.ExitCode -ne 0) { throw "Installer exit code $($installer.ExitCode)" }
@@ -20,6 +23,16 @@ try {
     if ($expected.Hash -ne $actual.Hash) { throw "Installed file does not match the build: $file" }
   }
   if (!(Test-Path $uninstall)) { throw 'Missing NSIS uninstaller.' }
+  if ($env:WINDOWS_SIGNING_PUBLISHER) {
+    $worker = Join-Path $folder 'resources/aot/prism-worker.exe'
+    foreach ($binary in $exe, $worker, $uninstall) {
+      ./scripts/verify-windows-signature.ps1 -Path $binary -Publisher $env:WINDOWS_SIGNING_PUBLISHER
+    }
+    $manifest = Get-Content (Join-Path $folder 'resources/aot/manifest.json') -Raw | ConvertFrom-Json
+    if ($manifest.workerSha256 -ne (Get-FileHash $worker).Hash -or $manifest.workerBytes -ne (Get-Item $worker).Length) {
+      throw 'Signed PRISM worker does not match the installed manifest.'
+    }
+  }
   node scripts/test-packaged.mjs $exe
   if ($LASTEXITCODE -ne 0) { throw 'Installed offline checkout failed.' }
   $app = Start-Process $exe -ArgumentList '--host-resolver-rules="MAP * ~NOTFOUND"' -PassThru
