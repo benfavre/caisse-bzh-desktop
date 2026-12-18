@@ -116,6 +116,16 @@ async function ensurePerry() {
 
 const bextRoot = findBextRoot();
 const perryBin = await ensurePerry();
+// The pinned Windows ZIP keeps its MSVC libraries next to perry.exe.
+// The linker otherwise searches target/<triple>/release in a Rust checkout.
+const windowsRuntime = process.platform === "win32"
+  ? process.env.PERRY_RUNTIME_DIR || path.dirname(perryBin)
+  : null;
+if (windowsRuntime) {
+  for (const name of ["perry_runtime.lib", "perry_runtime.lib.gc-effects", "perry_stdlib.lib"]) {
+    if (!existsSync(path.join(windowsRuntime, name))) throw new Error('Missing Perry Windows runtime: ' + name);
+  }
+}
 const adapterDir = path.join(bextRoot, "tools/prism-native-adapter");
 const siteDir = path.join(bextRoot, "sites/pos-inklura-prism");
 
@@ -140,6 +150,7 @@ const stdout = execFileSync(
   {
     cwd: adapterDir,
     env: { ...process.env, PERRY_BIN: perryBin, PERRY_TARGET_CPU: "generic",
+      ...(windowsRuntime ? { PERRY_RUNTIME_DIR: windowsRuntime } : {}),
       ...(intelMac ? { PERRY_EXTRA_LINK_ARGS: [process.env.PERRY_EXTRA_LINK_ARGS, "-Wl,-stack_size,0x4000000"].filter(Boolean).join(" ") } : {}),
     },
     encoding: "utf8",
