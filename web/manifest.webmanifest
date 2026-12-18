@@ -1,0 +1,19 @@
+{
+  "name": "caisse.bzh",
+  "short_name": "caisse.bzh",
+  "description": "La caisse qui suit tout votre service — moteur PRISM",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbf7ee",
+  "theme_color": "#0e1b28",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
