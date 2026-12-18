@@ -92,6 +92,10 @@ test("Windows accepts a real timestamped executable and rejects another publishe
         ./scripts/verify-windows-signature.ps1 -Path ./scripts/verify-windows-signature.ps1 -Publisher $publisher
         throw 'Accepted an unsigned file'
       } catch { if ($_.Exception.Message -notlike 'Missing or untrusted*') { throw } }
+      # A handled throw can leave pwsh -Command with a false final success flag.
+      Write-Output 'Both signature rejection checks passed'
     `], { encoding: "utf8", cwd: root });
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.status, 0, [result.error, result.stdout, result.stderr].join("\n"));
+    assert.match(result.stdout, /Verified signed and timestamped/);
+    assert.match(result.stdout, /Both signature rejection checks passed/);
   });
