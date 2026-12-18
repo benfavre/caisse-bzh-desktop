@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import os from "node:os";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { FrameDecoder } from "../electron/aot-frames.mjs";
 import { AotWorkerHost, resolveAotDir } from "../electron/aot-worker.mjs";
@@ -166,4 +166,57 @@ test("DesktopRemoteSupport blocks remote clicks in top Stop banner and when mask
   rs.setControlGranted(false);
   assert.equal(rs.snapshot().controlGranted, false);
   assert.equal(injected.length, 0);
+});
+
+test("mergeReleaseArtifacts combines arm64 and x64 latest-mac.yml manifests and writes SHA256SUMS", async () => {
+  const { mergeReleaseArtifacts } = await import("../scripts/merge-release-artifacts.mjs");
+  const { default: yaml } = await import("js-yaml");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "caisse-release-merge-"));
+  try {
+    const raw = path.join(dir, "raw");
+    const out = path.join(dir, "out");
+    mkdirSync(path.join(raw, "desktop-macos"), { recursive: true });
+    mkdirSync(path.join(raw, "desktop-macos-x64"), { recursive: true });
+    mkdirSync(path.join(raw, "desktop-linux"), { recursive: true });
+    writeFileSync(path.join(raw, "desktop-macos", "caisse-bzh-2.0.0-mac-arm64.zip"), "arm64zip");
+    writeFileSync(
+      path.join(raw, "desktop-macos", "latest-mac.yml"),
+      yaml.dump({
+        version: "2.0.0",
+        files: [{ url: "caisse-bzh-2.0.0-mac-arm64.zip", sha512: "ARM512", size: 8 }],
+        path: "caisse-bzh-2.0.0-mac-arm64.zip",
+        sha512: "ARM512",
+        releaseDate: "2026-12-18T17:00:00.000Z",
+      })
+    );
+    writeFileSync(path.join(raw, "desktop-macos-x64", "caisse-bzh-2.0.0-mac-x64.zip"), "x64zip");
+    writeFileSync(
+      path.join(raw, "desktop-macos-x64", "latest-mac.yml"),
+      yaml.dump({
+        version: "2.0.0",
+        files: [{ url: "caisse-bzh-2.0.0-mac-x64.zip", sha512: "X64512", size: 6 }],
+        path: "caisse-bzh-2.0.0-mac-x64.zip",
+        sha512: "X64512",
+        releaseDate: "2026-12-18T17:05:00.000Z",
+      })
+    );
+    writeFileSync(path.join(raw, "desktop-linux", "caisse-bzh-2.0.0-linux-x86_64.AppImage"), "appimage");
+    writeFileSync(path.join(raw, "desktop-linux", "latest-linux.yml"), "version: 2.0.0\n");
+
+    const res = mergeReleaseArtifacts(raw, out);
+    assert.equal(res.mergedMacCount, 2);
+    const mergedMac = yaml.load(readFileSync(path.join(out, "latest-mac.yml"), "utf8"));
+    assert.equal(mergedMac.version, "2.0.0");
+    assert.deepEqual(
+      mergedMac.files.map((f) => f.url),
+      ["caisse-bzh-2.0.0-mac-arm64.zip", "caisse-bzh-2.0.0-mac-x64.zip"]
+    );
+    assert.equal(mergedMac.path, "caisse-bzh-2.0.0-mac-x64.zip");
+    const sums = readFileSync(path.join(out, "SHA256SUMS"), "utf8");
+    assert.match(sums, /caisse-bzh-2\.0\.0-mac-arm64\.zip/);
+    assert.match(sums, /caisse-bzh-2\.0\.0-mac-x64\.zip/);
+    assert.match(sums, /caisse-bzh-2\.0\.0-linux-x86_64\.AppImage/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
