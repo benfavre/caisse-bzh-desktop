@@ -1,6 +1,19 @@
 # caisse.bzh — application de bureau
 
-Application Electron de [caisse.bzh](https://caisse.bzh) (by Inklura) : une fenêtre sécurisée autour de la caisse en ligne, avec ce qu'un poste de caisse attend en plus du navigateur.
+La version 2 exécute la caisse avec le moteur PRISM compilé dans Electron. La [version web](https://app.caisse.bzh/) utilise un Web Worker et partage le journal de reprise avec Electron. Chaque appareil conserve ses propres données.
+
+## Encaisser pendant une coupure
+
+1. Connectez la boutique et l’opérateur sur chaque poste. Ouvrez la barre d’état et vérifiez la date de validité de l’autorisation hors ligne et les moyens de paiement acceptés. En cas de refus, la caisse indique pourquoi. Les règles et les plafonds dépendent de la boutique.
+2. En cas de coupure, encaissez normalement avec un moyen autorisé. Vérifiez séparément toute carte encaissée sur un terminal autonome. La caisse enregistre la vente sur le poste, puis émet un **ticket provisoire** portant un numéro commençant par `H-`. Gardez ce numéro.
+3. Au retour de la connexion, les ventes sont transmises dans l’ordre avant les brouillons. Consultez la barre d’état pour voir le montant restant à transmettre et les derniers numéros définitifs. **Synchroniser** permet de relancer l’envoi. Une vente en attente de vérification doit être contrôlée par le responsable dans le journal.
+4. Si un paiement en ligne a un résultat incertain, comparez le journal et le ticket du terminal avant de lever le blocage. Ne faites pas payer le client une deuxième fois. Une panne d’imprimante ne remet pas en cause une vente enregistrée.
+
+Les remboursements et les clôtures nécessitent une connexion. Synchronisez les ventes avant de changer de service. Les sauvegardes, déplacements et annulations de tickets restent dans l’ordre. Un refus bloque les envois suivants. Vérifiez le ticket sur le serveur avant d’archiver un refus.
+
+Gardez le profil de l’application et les données du navigateur jusqu’à la fin des vérifications. Effacer les données locales supprime aussi les ventes non transmises. Electron utilise le trousseau sécurisé du système et le navigateur utilise IndexedDB. La vente hors ligne nécessite un stockage sécurisé et une autorisation du serveur pour la boutique, le mode formation ou réel et l’opérateur actifs.
+
+## Fonctions de la version classique 1.x
 
 - **Impression des tickets et rapports Z** avec le pilote du poste. Ouvrez *Imprimante → Réglages d’impression* (Ctrl+Alt+P). Choisissez une imprimante pour l’envoi direct ou cochez *Confirmer avant d’imprimer*. Si l’imprimante disparaît, le dialogue système s’ouvre sans réutiliser son format ni son nombre de copies.
 - Chaque imprimante conserve ses options de papier, longueur de page, marges, couleur, arrière-plans et 1 à 3 exemplaires. *Toujours demander* a ses propres réglages. Le bouton de réinitialisation conserve la confirmation. Le pilote peut ajuster les options selon le matériel.
@@ -29,13 +42,19 @@ Le [suivi des publications et signatures](docs/publication-et-signatures.md), mi
 
 ## Développer
 
-Node 22 ou plus.
+Node 22 ou plus, Bun et le dépôt Bext avec l’adaptateur PRISM et le site de caisse. Définissez `BEXT_ROOT` vers ce dépôt. Installez les dépendances de l’adaptateur avec `bun install --frozen-lockfile` dans `tools/prism-native-adapter`. Le moteur doit être compilé pour le système et l’architecture de destination. L’adaptateur doit transmettre le total, les remises et les taux de TVA dans `offlineTicket` (Bext `a6acdf5def` ou version compatible).
+
+Le [moteur hors ligne publié par caisse.bzh](https://caisse.bzh/islands/offline-kernel.js) est embarqué dans `electron/vendor/offline-kernel.js`. Sa somme SHA-256 est vérifiée dans `tests/offline-sales.test.mjs`. Pour le mettre à jour, vérifiez la révision publiée, remplacez le fichier généré intégralement, contrôlez la somme et relancez les tests de vente des deux applications. Pour reconstruire l’interface avec un moteur déjà validé, ajoutez `--worker-assets=/chemin/vers/la/version` après `npm run build:web --`. Ce répertoire doit se trouver en dehors de `web-dist`.
 
 ```sh
 npm ci
-npm test            # sécurité des URL, réglages d'impression, mises à jour
-npm run test:desktop  # Deux lancements Electron et tickets 58 et 72 mm sans impression
-npm start           # lance l'application (charge https://caisse.bzh)
+npm run build:aot     # moteur natif du poste
+npm test              # inclut les régressions du journal Electron et web
+npm run test:desktop  # deux lancements hors ligne avec un ticket de formation
+npm start             # démarre le moteur local
+npm run build:web     # version web avec chargement direct du pont
+npm run test:web      # encaissement, redémarrage hors ligne et envoi simulé dans Chromium
+npm run build:web -- --relay-injects-bridge  # relais Bun de app.caisse.bzh
 npm start -- --settings  # ouvre les réglages au lancement
 npm start -- --printer-settings  # ouvre directement l’onglet Impression
 npm start -- --label-settings  # ouvre les réglages et essais des étiquettes de prix
@@ -57,15 +76,11 @@ Si le script d’icônes hérite du paramètre `"type": "module"` d’un dossier
 
 ### Tester Windows et la reprise hors ligne
 
-Dans une session graphique, `npm run test:desktop` lance Electron deux fois avec un profil temporaire. Une boutique fictive et un petit service worker local permettent de couper le réseau sans compte, sans vente et sans imprimante. Le test vérifie les menus, la protection des mises à jour lors d’un changement de magasin, la fermeture avec des ventes en attente, le redémarrage hors ligne et les deux actions de l’écran de reprise. Les erreurs réseau simulées dans les réglages sont attendues.
+Dans une session graphique, `npm run test:desktop` démarre Electron deux fois sans accès HTTPS avec un profil temporaire. Le test ouvre un ticket de formation, vérifie son enregistrement et retrouve la ligne après redémarrage. Sous Linux sans affichage, utilisez `xvfb-run -a npm run test:desktop`.
 
-Pour vérifier les règles de cache du site, indiquez le fichier du service worker de la caisse web.
+Le workflow *Tests* exécute les tests Node sous Linux et Windows sans clé privée. Le workflow *Desktop releases* compile le moteur natif puis vérifie la reprise sous Windows, le manifeste NSIS et le fichier de mise à jour différentielle. L’installation, le lancement et la désinstallation s’exécutent uniquement sur la machine virtuelle éphémère de GitHub Actions.
 
-```sh
-SMOKE_WORKER=/chemin/vers/pos-inklura-prism/public/sw.js npm run test:desktop
-```
-
-Le workflow *Tests* exécute aussi ces scénarios sur `windows-latest` avec le service worker de test. Il construit l’installateur NSIS x64, vérifie le manifeste et le fichier de mise à jour différentielle, installe l’application, compare les fichiers installés, vérifie que la fenêtre répond et désinstalle l’application. Le script d’installation est réservé à la machine virtuelle éphémère de GitHub Actions. Le workflow ne publie rien.
+Sur le web, vérifiez la présence d’un seul chargement de `web-bridge.js` dans le HTML servi. Attendez l’activation du service worker, créez un ticket de formation, coupez le réseau et rechargez la page. Vérifiez que le ticket reste ouvert. Le relais et les réponses métier sont exclus du cache du service worker.
 
 Sur un poste de test équipé, vérifiez séparément le ticket physique avec Ctrl+Maj+P et la file Star TSP100 USB avec Ctrl+Maj+I. Pour Caisse-AP, utilisez le contrôle de connexion sans montant depuis Ctrl+6.
 

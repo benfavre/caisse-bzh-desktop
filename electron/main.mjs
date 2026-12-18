@@ -1,3 +1,4 @@
+import { receiptHtml, printOutcome } from "./receipt.mjs";
 // main.mjs — caisse.bzh desktop v2.0 (Pure AOT):
 // Runs the compiled Perry AOT native worker (prism-worker / prism-worker.exe)
 // in an isolated child process paired with a local PRISM frame renderer,
@@ -118,7 +119,8 @@ function ticketOpenInFrame() {
 
 function canInstall() {
   if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
-  return !ticketOpenInFrame();
+  const m = merchant?.statusSummary();
+  return !ticketOpenInFrame() && !m?.pendingQueue && !m?.offlineSales?.pending.length && !m?.payments?.length && !m?.storageError && !m?.syncing;
 }
 
 function applyKeepAwake() {
@@ -196,39 +198,6 @@ async function printDemo(parent = win, pdf = false, pattern = null) {
   }
 }
 
-function escapeReceiptHtml(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-function buildThermalReceiptHtml(doc) {
-  const lines = Array.isArray(doc.lines) ? doc.lines : [];
-  const rows = lines.map((l) => {
-    const qty = l.qty != null ? `${l.qty}× ` : "";
-    const name = escapeReceiptHtml(l.name || l.label || "Article");
-    const price = escapeReceiptHtml(l.totalFormatted || l.priceFormatted || "");
-    return `<tr><td>${qty}${name}</td><td style="text-align:right;white-space:nowrap;">${price}</td></tr>`;
-  }).join("");
-  const total = escapeReceiptHtml(doc.totalFormatted || doc.total || "");
-  const header = escapeReceiptHtml(doc.shopName || doc.header || "caisse.bzh");
-  const num = escapeReceiptHtml(doc.number || doc.ticketNo || "");
-  const date = escapeReceiptHtml(doc.printedAt || doc.date || new Date().toLocaleString("fr-FR"));
-  const footer = escapeReceiptHtml(doc.footer || "Merci de votre visite !");
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-    body{font-family:monospace;font-size:12px;width:72mm;margin:0;padding:4mm;color:#000;}
-    h1{font-size:15px;text-align:center;margin:0 0 4px;}
-    .meta{text-align:center;font-size:11px;margin-bottom:8px;border-bottom:1px dashed #000;padding-bottom:6px;}
-    table{width:100%;border-collapse:collapse;} td{padding:2px 0;vertical-align:top;}
-    .tot{margin-top:8px;border-top:1px dashed #000;padding-top:6px;display:flex;justify-content:space-between;font-weight:700;font-size:14px;}
-    .foot{text-align:center;margin-top:10px;font-size:11px;}
-  </style></head><body>
-    <h1>${header}</h1>
-    <div class="meta">${num ? `Ticket ${num}<br>` : ""}${date}</div>
-    <table>${rows}</table>
-    ${total ? `<div class="tot"><span>TOTAL TTC</span><span>${total}</span></div>` : ""}
-    <div class="foot">${footer}</div>
-  </body></html>`;
-}
-
 async function printSealedReceipt(printDoc, { auto = false } = {}) {
   if (!printDoc) {
     if (!auto) sendToast("Aucun ticket scellé récent à imprimer");
@@ -237,8 +206,12 @@ async function printSealedReceipt(printDoc, { auto = false } = {}) {
   const printers = await printersList().catch(() => []);
   if (printDoc.escposBase64 && settings.printer && printers.some((p) => p.name === settings.printer)) {
     const r = await spoolRaw({ printer: settings.printer, data: printDoc.escposBase64 }, { listPrinters: () => Promise.resolve(printers) });
+    if (printOutcome(r) === "uncertain") {
+      sendToast("Impression incertaine. Vérifiez la sortie avant de demander un duplicata.");
+      return;
+    }
     if (r.ok) {
-      sendToast(`Ticket imprimé sur ${settings.printer}`);
+      sendToast(`Ticket envoyé à ${settings.printer}`);
       return;
     }
   }
@@ -247,13 +220,14 @@ async function printSealedReceipt(printDoc, { auto = false } = {}) {
     const opts = printOptions(settings, printers);
     const w = new BrowserWindow({ show: false, width: 320, height: 640, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     try {
-      const html = typeof printDoc.html === "string" ? printDoc.html : buildThermalReceiptHtml(printDoc);
+      const html = receiptHtml(printDoc);
       await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
       const r = await new Promise((resolve) => w.webContents.print(opts, (ok, reason) => resolve({ ok, reason })));
       if (r.ok) sendToast(opts.silent ? `Ticket envoyé à ${opts.deviceName}` : "Ticket imprimé");
       else if (r.reason && r.reason !== "cancelled") sendToast(`Échec impression : ${r.reason}`);
     } catch (e) {
       log.warn("receipt html print", e);
+      sendToast("Opération validée. Vérifiez le ticket avant de demander un duplicata.");
     } finally {
       if (!w.isDestroyed()) w.destroy();
     }
@@ -487,10 +461,12 @@ function createWindow() {
     return { action: "deny" };
   });
   win.on("close", (event) => {
-    if (!ticketOpenInFrame()) return;
+    const state = merchant?.statusSummary();
+    const pending = state?.pendingQueue || state?.offlineSales?.pending.length || state?.payments?.length || state?.storageError || state?.syncing;
+    if (!ticketOpenInFrame() && !pending) return;
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
-      message: "Un ticket est en cours sur la caisse.",
+      message: pending ? "Des opérations restent à vérifier ou à synchroniser." : "Un ticket est en cours sur la caisse.",
       detail: "Souhaitez-vous revenir à la caisse ou fermer quand même ?",
       buttons: ["Revenir à la caisse", "Fermer quand même"],
       defaultId: 0,
@@ -564,9 +540,11 @@ app.whenReady().then(async () => {
   };
 
   merchant = new MerchantBridge({
+    journal, offline: () => !net.isOnline(),
     dataDir: app.getPath("userData"),
     safeStorage,
     log,
+    onToast: sendToast,
     onHostAction: handleHostAction,
     onExportFile: async ({ filename, content }) => {
       const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: filename });
@@ -619,7 +597,7 @@ app.whenReady().then(async () => {
             tpeConfig,
             printerConfig: printerConfigSnapshot(),
           };
-          const cached = merchant.restoreCachedForInstantBoot();
+          const cached = await merchant.restoreCachedForInstantBoot();
           if (cached) initEv.merchantBoot = cached.boot;
           else {
             const cp = merchant.loadTrainingCheckpoint();
@@ -665,7 +643,7 @@ app.whenReady().then(async () => {
       tpeConfig,
       printerConfig: printerConfigSnapshot(),
     };
-    const cachedMerchant = merchant.restoreCachedForInstantBoot();
+    const cachedMerchant = await merchant.restoreCachedForInstantBoot();
     if (cachedMerchant) {
       initEvent.merchantBoot = cachedMerchant.boot;
     } else {
@@ -719,6 +697,10 @@ app.whenReady().then(async () => {
   });
 
   // ── Merchant & TPE IPC handlers ──────────────────────────────────────────
+  ipcMain.handle("merchant:reviewed", (event, id) => {
+    trustedRenderer(event);
+    return merchant.outbox.reviewed(id);
+  });
   ipcMain.handle("merchant:status", (event) => { trustedRenderer(event); return merchant.statusSummary(); });
   ipcMain.handle("merchant:login", async (event, { email, password }) => {
     trustedRenderer(event);
@@ -794,11 +776,12 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("merchant:refresh", async (event) => {
     trustedRenderer(event);
+    await merchant.flushOfflineQueue(true);
     const res = await merchant.refreshSavedLive();
     if (res.ok) {
-      const flushed = await merchant.flushOfflineQueue();
       await aotWorker.dispatch({ merchantRefresh: res.boot });
-      sendToast(flushed > 0 ? `Synchronisation terminée (${flushed} brouillon(s) envoyé(s))` : "Synchronisation terminée");
+      const state = merchant.statusSummary();
+      sendToast(state.storageError || state.pendingQueue || state.offlineSales?.pending.length || state.offlineSales?.held.length ? "Tickets en attente. Vérifiez la synchronisation." : "Synchronisation terminée");
     } else {
       sendToast("Synchronisation impossible (hors ligne)");
     }

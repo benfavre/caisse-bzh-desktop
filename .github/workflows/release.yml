@@ -64,6 +64,9 @@ jobs:
           BEXT_ROOT: ${{ github.workspace }}/.bext
         run: npm run build:aot
       - run: npm test
+      - name: Test offline restart with the compiled worker
+        if: runner.os == 'Windows'
+        run: npm run test:desktop
       - name: Build installers and update manifests
         run: npm run dist -- ${{ matrix.flags }}
         env:
@@ -75,6 +78,14 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
           REQUIRE_MAC_SIGNING: ${{ runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+      - name: Verify Windows update metadata
+        if: runner.os == 'Windows'
+        run: node scripts/verify-windows-update.mjs
+      - name: Install, start and uninstall on a disposable Windows runner
+        if: runner.os == 'Windows'
+        env:
+          WINDOWS_TEST_RUNNER: ${{ runner.environment }}
+        run: ./scripts/test-windows-install.ps1
       - name: Verify macOS signature, notarization ticket and Gatekeeper
         if: runner.os == 'macOS'
         shell: bash

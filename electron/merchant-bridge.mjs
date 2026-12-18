@@ -1,3 +1,6 @@
+import { OfflineSales } from "./offline-sales.mjs";
+import { matchesReceipt } from "./receipt.mjs";
+import { RegisterOutbox } from "./register-outbox.mjs";
 // merchant-bridge.mjs — Desktop Merchant Session, live caisse.bzh API client,
 // encrypted vault (Electron safeStorage), SWR GET cache, offline queue,
 // Concert V3 TPE bridge (via hardware.mjs), and ESC/POS receipt printing.
@@ -40,7 +43,7 @@ export const ALLOWED_API_PATHS = new Set([
   "/api/vendeurs", "/api/special-orders", "/api/web-commandes",
   "/api/team", "/api/timeclock", "/api/alerts", "/api/statistiques",
   "/api/performance", "/api/fiscal", "/api/establishment", "/api/catalogue", "/api/hw",
-  "/api/offline/lease", "/api/offline/sync", "/api/offline/rules",
+  "/api/offline/rules",
 ]);
 
 const GET_CACHE_STALE_MS = 25_000;
@@ -67,12 +70,12 @@ function parseSetCookies(res) {
 function writeAtomic(file, data) {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + ".tmp." + process.pid;
-  writeFileSync(tmp, data, { mode: 0o600 });
+  writeFileSync(tmp, data, { mode: 0o600, flush: true });
   renameSync(tmp, file);
 }
 
 export class MerchantBridge {
-  constructor({ dataDir, safeStorage, fetchImpl, onHostAction, onExportFile, onPrintReceipt, onConcertCharge, onStatusChange, log }) {
+  constructor({ dataDir, safeStorage, journal, offline = () => false, fetchImpl, onHostAction, onExportFile, onPrintReceipt, onConcertCharge, onStatusChange, onToast, log }) {
     this.dataDir = dataDir;
     this.safeStorage = safeStorage;
     this.fetch = fetchImpl || globalThis.fetch.bind(globalThis);
@@ -81,6 +84,7 @@ export class MerchantBridge {
     this.onPrintReceipt = onPrintReceipt;
     this.onConcertCharge = onConcertCharge;
     this.onStatusChange = onStatusChange;
+    this.onToast = onToast;
     this.log = log || { info() {}, warn() {}, error() {} };
     this.sessionFile = path.join(dataDir, "merchant-session.bin");
     this.bootFile = path.join(dataDir, "merchant-boot.json");
@@ -90,28 +94,48 @@ export class MerchantBridge {
     this.draftQueueFile = path.join(dataDir, "offline-draft-queue.json");
     this.session = null; // { cookie, grant, staffId, shop, posPath, context, allowed, expiresAtMs, summary, offlineCached }
     this.getCache = new Map();
-    this.draftQueue = this.#loadDraftQueue();
-    this.flushingQueue = false;
+    const file = name => name === "drafts" ? this.draftQueueFile : path.join(dataDir, "payment-intents.json");
+    const salesFile = shop => {
+      if (!SHOP_RE.test(shop)) throw Error("invalid_shop");
+      return path.join(dataDir, "offline-sales-" + shop + ".bin");
+    };
+    const sales = new OfflineSales({
+      shell: "desktop", journal, persisted: () => true, offline,
+      store: {
+        available: () => !!safeStorage?.isEncryptionAvailable?.() && safeStorage.getSelectedStorageBackend?.() !== "basic_text",
+        read: shop => {
+          const f = salesFile(shop);
+          if (!existsSync(f)) return null;
+          const value = this.#decryptJson(readFileSync(f));
+          if (!value) throw Error("Unreadable sales journal");
+          return value;
+        },
+        write: (shop, value) => writeAtomic(salesFile(shop), this.#encryptJson(value)),
+      },
+      terminal: () => this.terminalId,
+      request: async (state, path, init) => {
+        const current = this.session;
+        const res = await this.#send(state, path, init);
+        if (this.session === current && current && res.status === 200) {
+          this.networkOffline = false;
+          current.offlineCached = false;
+        }
+        return res;
+      },
+    });
+    this.outbox = new RegisterOutbox({
+      sales, disconnected: () => this.networkOffline,
+      load: name => existsSync(file(name)) ? readFileSync(file(name), "utf8") : null,
+      save: (name, raw) => writeAtomic(file(name), raw),
+      session: () => this.session,
+      send: (...args) => this.#sendRegister(...args),
+      changed: () => this.onStatusChange?.(this.statusSummary()),
+      warn: onToast,
+    });
     this.lastSealedPrint = null;
     this.networkOffline = false;
     this.terminalId = this.#loadOrCreateTerminalId();
     this.#loadDiskGetCache();
-  }
-
-  #loadDraftQueue() {
-    try {
-      if (!existsSync(this.draftQueueFile)) return [];
-      const arr = JSON.parse(readFileSync(this.draftQueueFile, "utf8"));
-      return Array.isArray(arr) ? arr.slice(0, 200) : [];
-    } catch {
-      return [];
-    }
-  }
-
-  #saveDraftQueue() {
-    try {
-      writeAtomic(this.draftQueueFile, JSON.stringify(this.draftQueue.slice(0, 200)));
-    } catch {}
   }
 
   #loadOrCreateTerminalId() {
@@ -131,10 +155,10 @@ export class MerchantBridge {
 
   #encryptJson(obj) {
     const raw = JSON.stringify(obj);
-    if (this.safeStorage?.isEncryptionAvailable?.()) {
+    if (this.safeStorage?.isEncryptionAvailable?.() && this.safeStorage.getSelectedStorageBackend?.() !== "basic_text") {
       return Buffer.concat([Buffer.from("ENC1"), this.safeStorage.encryptString(raw)]);
     }
-    return Buffer.concat([Buffer.from("RAW1"), Buffer.from(raw, "utf8")]);
+    throw new Error("Secure storage unavailable");
   }
 
   #decryptJson(buf) {
@@ -145,14 +169,21 @@ export class MerchantBridge {
       if (!this.safeStorage?.isEncryptionAvailable?.()) return null;
       return JSON.parse(this.safeStorage.decryptString(body));
     }
-    if (tag === "RAW1") return JSON.parse(body.toString("utf8"));
+
     return null;
   }
 
   loadSavedSession() {
     try {
       if (!existsSync(this.sessionFile)) return null;
-      const saved = this.#decryptJson(readFileSync(this.sessionFile));
+      const buf = readFileSync(this.sessionFile);
+      if (buf.subarray(0, 4).toString() === "RAW1") {
+        // Retire legacy plaintext credentials, even without a keyring.
+        try { writeAtomic(this.sessionFile, this.#encryptJson(JSON.parse(buf.subarray(4).toString()))); }
+        catch { unlinkSync(this.sessionFile); return null; }
+        return this.loadSavedSession();
+      }
+      const saved = this.#decryptJson(buf);
       if (!saved || !saved.cookie || (saved.expiresAtMs && saved.expiresAtMs <= Date.now() + 10_000)) return null;
       return saved;
     } catch {
@@ -172,6 +203,8 @@ export class MerchantBridge {
         expiresAtMs: s.expiresAtMs || Date.now() + 28 * 86400_000,
       }));
     } catch (e) {
+      try { unlinkSync(this.sessionFile); } catch {}
+      this.onToast?.("Trousseau indisponible. Reconnexion nécessaire après fermeture.");
       this.log.warn("saveSession", e.message);
     }
   }
@@ -180,7 +213,7 @@ export class MerchantBridge {
     this.session = null;
     this.getCache.clear();
     this.lastSealedPrint = null;
-    for (const f of [this.sessionFile, this.bootFile]) {
+    for (const f of [this.sessionFile, this.bootFile, this.cacheFile]) {
       try { if (existsSync(f)) unlinkSync(f); } catch {}
     }
   }
@@ -281,11 +314,11 @@ export class MerchantBridge {
       shops: this.session.summary?.shops || [],
       staffName: this.session.summary?.staff?.name || "",
       offline: this.networkOffline || !!this.session.offlineCached,
-      pendingQueue: this.draftQueue.filter((q) => q.shopId === this.session.shop).length,
+      ...this.outbox.status(this.session.shop),
     };
   }
 
-  restoreCachedForInstantBoot() {
+  async restoreCachedForInstantBoot() {
     const saved = this.loadSavedSession();
     const cached = this.loadCachedBoot();
     if (!saved || !cached) return null;
@@ -303,8 +336,9 @@ export class MerchantBridge {
       ready: true,
       offlineCached: true,
     };
+    await this.outbox.prepare(cached.boot, false);
     return {
-      boot: { ...cached.boot, liveMerchant: true, offlineCached: true, offlineCachedAt: cached.savedAtMs || 0 },
+      boot: { ...this.outbox.recover(cached.boot), liveMerchant: true, offlineCached: true, offlineCachedAt: cached.savedAtMs || 0 },
       summary: cached.summary,
     };
   }
@@ -333,7 +367,9 @@ export class MerchantBridge {
         headers: h,
         body: hops === 0 ? body : undefined,
         redirect: "manual",
+        signal: AbortSignal.timeout(["/api/offline/lease", "/api/offline/rules"].includes(reqPath) ? 5_000 : 35_000),
       });
+      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of parseSetCookies(res)) {
         const pair = sc.split(";")[0]?.trim() || "";
         if (pair.startsWith("inkadmin_session=") && TOKEN_RE.test(pair.slice("inkadmin_session=".length))) {
@@ -372,6 +408,7 @@ export class MerchantBridge {
   }
 
   async #hydrate(state) {
+    const expectedShop = state.shop;
     const target = state.posPath && POS_PATH_RE.test(state.posPath)
       ? state.posPath
       : state.shop ? `${POS_PATH}?shop=${state.shop}` : POS_PATH;
@@ -388,6 +425,7 @@ export class MerchantBridge {
     const selected = String(boot.shop?.id || "");
     if (!SHOP_RE.test(selected)) throw new Error("invalid_context");
     const mm = META_RE.exec(res.text);
+    if ((expectedShop && selected !== expectedShop) || (mm && mm[2] !== selected)) throw new Error("shop_mismatch");
     if (mm && mm[2] === selected) {
       state.context = mm[1];
     }
@@ -437,8 +475,9 @@ export class MerchantBridge {
     this.networkOffline = false;
     this.saveSession(state);
     this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+    await this.outbox.prepare(hydrated.boot, true);
     this.onStatusChange?.(this.statusSummary());
-    return { ok: true, ...hydrated };
+    return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
   }
 
   async otpRequest(phone) {
@@ -476,8 +515,9 @@ export class MerchantBridge {
       this.networkOffline = false;
       this.saveSession(state);
       this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+      await this.outbox.prepare(hydrated.boot, true);
       this.onStatusChange?.(this.statusSummary());
-      return { ok: true, ...hydrated };
+      return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
     } catch (err) {
       return { ok: false, error: String(err?.message || "network") };
     }
@@ -538,52 +578,43 @@ export class MerchantBridge {
       this.networkOffline = false;
       this.saveSession(state);
       this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+      await this.outbox.prepare(hydrated.boot, true);
       this.onStatusChange?.(this.statusSummary());
-      return { ok: true, ...hydrated };
+      return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
     } catch (err) {
       return { ok: false, error: String(err?.message || "network") };
     }
   }
 
-  async flushOfflineQueue() {
-    if (this.flushingQueue || !this.active() || !this.draftQueue.length) return 0;
-    this.flushingQueue = true;
-    let flushed = 0;
+  async #sendRegister(session, payload, id) {
     try {
-      const remaining = [];
-      for (const item of this.draftQueue) {
-        if (item.shopId !== this.session.shop) {
-          remaining.push(item);
-          continue;
-        }
-        try {
-          const res = await this.#send(this.session, REGISTER_PATH, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify(item.payload),
-          });
-          if (res.status >= 200 && res.status < 500) {
-            flushed++;
-            this.networkOffline = false;
-          } else {
-            remaining.push(item);
-          }
-        } catch {
-          this.networkOffline = true;
-          remaining.push(item);
-        }
+      const res = await this.#send(session, REGISTER_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": id },
+        body: JSON.stringify(payload),
+      });
+      if (session === this.session) {
+        this.networkOffline = false;
+        if (res.status >= 200 && res.status < 300) session.offlineCached = false;
+        if (res.status === 401) this.clearSavedSession();
       }
-      this.draftQueue = remaining;
-      this.#saveDraftQueue();
-      if (flushed > 0) this.onStatusChange?.(this.statusSummary());
-    } finally {
-      this.flushingQueue = false;
+      return res;
+    } catch (error) {
+      if (session === this.session) this.networkOffline = true;
+      throw error;
     }
-    return flushed;
+  }
+
+  async flushOfflineQueue(manual = false) {
+    if (!this.active()) return 0;
+    const count = await this.outbox.flush(manual);
+    if (count) this.onToast?.(count + " opération(s) synchronisée(s)");
+    return count;
   }
 
   async refreshSavedLive() {
-    const saved = this.loadSavedSession();
+    const previous = this.session;
+    const saved = previous || this.loadSavedSession();
     if (!saved) return { ok: false, error: "signed_out" };
     const state = {
       cookie: saved.cookie,
@@ -599,15 +630,18 @@ export class MerchantBridge {
     };
     try {
       const hydrated = await this.#hydrate(state);
+      if (previous !== this.session) return { ok: false, error: "session_changed" };
       state.ready = true;
       state.summary = hydrated.summary;
       this.session = state;
       this.networkOffline = false;
       this.saveSession(state);
       this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+      await this.outbox.prepare(hydrated.boot, true);
       this.onStatusChange?.(this.statusSummary());
-      return { ok: true, ...hydrated };
+      return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
     } catch (err) {
+      if (previous !== this.session) return { ok: false, error: "session_changed" };
       const code = String(err?.message || "network");
       if (code === "session_expired" || code === "forbidden") {
         this.clearSavedSession();
@@ -626,12 +660,14 @@ export class MerchantBridge {
     const hydrated = await this.#hydrate(next);
     next.ready = true;
     next.summary = hydrated.summary;
+    this.lastSealedPrint = null;
     this.session = next;
     this.getCache.clear();
     this.saveSession(next);
     this.saveCachedBoot(next.shop, hydrated.summary, hydrated.boot);
+    await this.outbox.prepare(hydrated.boot, true);
     this.onStatusChange?.(this.statusSummary());
-    return { ok: true, ...hydrated };
+    return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
   }
 
   async switchStaffPin(pin) {
@@ -649,11 +685,13 @@ export class MerchantBridge {
     const hydrated = await this.#hydrate(next);
     next.ready = true;
     next.summary = hydrated.summary;
+    this.lastSealedPrint = null;
     this.session = next;
     this.saveSession(next);
     this.saveCachedBoot(next.shop, hydrated.summary, hydrated.boot);
+    await this.outbox.prepare(hydrated.boot, true);
     this.onStatusChange?.(this.statusSummary());
-    return { ok: true, ...hydrated };
+    return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
   }
 
   signOut() {
@@ -668,7 +706,7 @@ export class MerchantBridge {
     const reqPath = String(req.path || "");
     if (!reqPath || reqPath.includes("_r=")) return null;
     if (!ALLOWED_API_PATHS.has(basePathOf(reqPath))) return null;
-    const key = `${this.session.shop}:${stripCacheBust(reqPath)}`;
+    const key = JSON.stringify([this.session.shop, this.session.staffId || this.session.summary?.staff?.id || "", stripCacheBust(reqPath)]);
     const hit = this.getCache.get(key);
     if (!hit) return null;
     const age = Date.now() - hit.at;
@@ -691,19 +729,23 @@ export class MerchantBridge {
     }
     if (idempotencyKey) headers["Idempotency-Key"] = String(idempotencyKey).slice(0, 128);
     try {
-      const res = await this.#send(this.session, reqPath, { method, headers, body: wireBody });
+      const current = this.session;
+      const res = await this.#send(current, reqPath, { method, headers, body: wireBody });
+      if (this.session !== current) return { status: 409, j: { ok: false, error: "session_changed" } };
       this.networkOffline = false;
       const ct = String(res.headers.get("content-type") || "").toLowerCase();
       let j = null;
       if (ct.includes("application/json") || res.text.trim().startsWith("{") || res.text.trim().startsWith("[")) {
         try { j = JSON.parse(res.text); } catch {}
       }
+      if (method !== "GET" && res.status >= 200 && res.status < 300 && !j)
+        return { status: 502, j: { ok: false, error: "invalid_response" } };
       if (!j && res.status >= 200 && res.status < 300) {
         j = { ok: true, text: res.text, mime: ct.split(";")[0] || "text/plain" };
       }
       const reply = { status: res.status, j: j || { ok: false } };
       if (method === "GET" && res.status >= 200 && res.status < 300 && j && !j.text) {
-        const key = `${this.session.shop}:${stripCacheBust(reqPath)}`;
+        const key = JSON.stringify([this.session.shop, this.session.staffId || this.session.summary?.staff?.id || "", stripCacheBust(reqPath)]);
         if (this.getCache.size > 64) this.getCache.clear();
         this.getCache.set(key, { reply, at: Date.now() });
         this.#persistDiskGetCache();
@@ -731,6 +773,7 @@ export class MerchantBridge {
       return { data: { ok: true } };
     }
     if (op === "merchant/printLast") {
+      if (!this.active() || this.lastSealedPrint?.shopId !== this.session.shop) return { error: "no_receipt" };
       await this.onPrintReceipt?.(this.lastSealedPrint);
       return { data: { ok: true } };
     }
@@ -738,12 +781,7 @@ export class MerchantBridge {
 
     if (op === "merchant/concert") {
       if (!this.onConcertCharge) return { error: "unavailable" };
-      const res = await this.onConcertCharge({
-        cents: Number(req.cents || 0),
-        msg: String(req.msg || ""),
-        idempotencyKey: String(req.idempotencyKey || ""),
-      });
-      return { data: res };
+      return { data: await this.outbox.concert(req, this.onConcertCharge) };
     }
     if (op === "merchant/api") {
       const reply = await this.#apiFetch(
@@ -760,31 +798,29 @@ export class MerchantBridge {
         return { error: "invalid" };
       }
       payload.terminal = payload.terminal || this.terminalId;
-      try {
-        const res = await this.#send(this.session, REGISTER_PATH, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify(payload),
-        });
-        this.networkOffline = false;
-        let j = null;
-        try { j = JSON.parse(res.text); } catch {}
-        if (res.status === 200 && j?.nativePrint) {
-          this.lastSealedPrint = j.nativePrint;
-          await this.onPrintReceipt?.(j.nativePrint, { auto: true, payload });
+      const session = this.session;
+      const reply = await this.outbox.submit(payload, req.offlineTicket);
+      if (reply.j.offlineReason) this.onToast?.(reply.j.offlineReason);
+      if (reply.j.offline) this.onToast?.("Vente enregistrée hors ligne · " + reply.j.sale.provisional.no);
+      if (reply.j.error === "sales_pending") this.onToast?.("Synchronisez les ventes avant la clôture.");
+      if (reply.j.offlineQueued) this.onToast?.("Ticket enregistré sur cet appareil, en attente d’envoi.");
+      if (reply.j.error === "drafts_pending") this.onToast?.("Synchronisez les tickets en attente avant d’encaisser.");
+      if (["already_paid", "payment_uncertain"].includes(reply.j.error))
+        this.onToast?.("Vérifiez le journal avant de recommencer. Aucun nouveau paiement envoyé.");
+      const doc = reply.j.nativePrint;
+      if (session === this.session && reply.j.ok && ["settle", "refund", "refundLines", "closeShift"].includes(payload.op))
+        this.lastSealedPrint = null;
+      if (session === this.session && reply.j.ok && doc && !matchesReceipt(doc, reply.j, payload, session.shop))
+        this.onToast?.("Opération validée. Ticket incohérent, demandez un duplicata depuis le journal.");
+      if (session === this.session && reply.j.ok && matchesReceipt(doc, reply.j, payload, session.shop)) {
+        this.lastSealedPrint = doc;
+        try {
+          await this.onPrintReceipt?.(doc, { auto: true, payload });
+        } catch {
+          this.onToast?.("Opération validée. Vérifiez l’imprimante avant de demander un duplicata.");
         }
-        if (res.status === 401) this.clearSavedSession();
-        return { data: { status: res.status, j: j || { ok: false } } };
-      } catch {
-        this.networkOffline = true;
-        if (["saveTicket", "moveTicket", "voidTicket"].includes(String(payload.op))) {
-          this.draftQueue.push({ shopId: this.session.shop, payload, at: Date.now() });
-          this.#saveDraftQueue();
-          this.onStatusChange?.(this.statusSummary());
-          return { data: { status: 200, j: { ok: true, offlineQueued: true } } };
-        }
-        return { data: { status: 0, j: { ok: false, error: "network" } } };
       }
+      return { data: reply };
     }
     return { error: "unavailable" };
   }

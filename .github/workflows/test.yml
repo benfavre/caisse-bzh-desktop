@@ -30,11 +30,4 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - name: Test offline restart, update guards and receipt layout
-        run: npm run test:desktop
-      - run: npm run dist -- --win nsis --x64
-      - run: node scripts/verify-windows-update.mjs
-      - name: Install, start and uninstall on a disposable Windows runner
-        env:
-          WINDOWS_TEST_RUNNER: ${{ runner.environment }}
-        run: ./scripts/test-windows-install.ps1
+      - run: npm test

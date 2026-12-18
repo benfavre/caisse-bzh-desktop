@@ -1,6 +1,6 @@
 // sw.js — Offline-first PWA Service Worker for https://app.caisse.bzh/
 // Caches only static shell assets; never caches /__caisse/* relay calls.
-const CACHE_NAME = "caisse-prism-web-v2.0.1";
+const CACHE_NAME = "caisse-prism-web-v2.0.2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -25,7 +25,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("caisse-prism-web-") && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -37,33 +37,19 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/__caisse/")) return;
 
-  if (req.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put("./index.html", copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => caches.match("./index.html"))
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      const fresh = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fresh;
-    })
-  );
+  // Keep the worker, bridge and renderer on one version. A runtime request
+  // must never replace a single asset in the installed, complete shell.
+  if (!ASSETS.some(asset => new URL(asset, self.registration.scope).pathname === url.pathname)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(url.pathname, { ignoreSearch: true });
+    if (req.mode !== "navigate" && cached) return cached;
+    try {
+      const response = await fetch(req);
+      return response.ok || !cached ? response : cached;
+    } catch (error) {
+      if (cached) return cached;
+      throw error;
+    }
+  })());
 });

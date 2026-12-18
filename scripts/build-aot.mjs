@@ -136,7 +136,7 @@ const stdout = execFileSync(
   ],
   {
     cwd: adapterDir,
-    env: { ...process.env, PERRY_BIN: perryBin },
+    env: { ...process.env, PERRY_BIN: perryBin, PERRY_TARGET_CPU: "generic" },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 16 * 1024 * 1024,

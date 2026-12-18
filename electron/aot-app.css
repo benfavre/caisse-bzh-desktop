@@ -492,3 +492,17 @@ body.rs-active .app-root {
   font-weight: 600;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
 }
+
+#register-status {
+  display: block; width: 100%; height: 28px; padding: 0 12px; border: 0;
+  background: #103830; color: white; font: 600 12px "Instrument Sans", sans-serif;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
+}
+#register-status.attention { background: #853b0b; }
+body.has-status .app-root { height: calc(100% - 28px); }
+body.has-status.rs-active .app-root { height: calc(100% - 70px); }
+.host-card { max-height: 92vh; overflow-y: auto; }
+.recovery-list { max-height: 34vh; overflow-y: auto; color: #693607; background: #fff6e6; border-radius: 10px; padding: 4px 12px; }
+.recovery-list > div { padding: 10px 0; overflow-wrap: anywhere; }
+.recovery-list > div + div { border-top: 1px solid #e6d7bd; }
+.recovery-list small { display: block; margin: 4px 0; }
