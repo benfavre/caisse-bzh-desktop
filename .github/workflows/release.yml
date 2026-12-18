@@ -68,7 +68,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Validate portable compiler inputs
         working-directory: .bext/tools/prism-native-adapter
-        run: bun test server/prism/compiler/input-paths.test.ts
+        run: bun test server/prism/compiler/input-paths.test.ts server/prism/go/aot/perry/io.windows.test.ts
       - name: Compile Perry AOT native worker for ${{ matrix.platform }}
         env:
           BEXT_ROOT: ${{ github.workspace }}/.bext
