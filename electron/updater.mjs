@@ -1,9 +1,5 @@
 // updater.mjs — electron-updater state machine (from benfavre/caviard, adapted for a till).
-// POS rule: an update NEVER restarts the app by itself. It downloads in the
-// background and installs when the app is closed (end of service) or when the
-// user explicitly chooses « Redémarrer et installer ». A till left on day and
-// night would never quit, so a ready update also installs at night once the
-// computer has been idle for a while (see nightlyInstallDue).
+// Explicit and overnight installs both require a fresh, safe recovery report.
 import { EventEmitter } from "node:events";
 export class UpdateController extends EventEmitter {
   constructor(
@@ -27,8 +23,8 @@ export class UpdateController extends EventEmitter {
       message: reason,
     };
     updater.autoDownload = enabled;
-    // Installed at the next normal quit (end of service) — never mid-service.
-    updater.autoInstallOnAppQuit = enabled;
+    // Normal quit bypasses canInstall and can interrupt unsynced work.
+    updater.autoInstallOnAppQuit = false;
     updater.allowDowngrade = false;
     updater.allowPrerelease = false;
     const listen = (event, handler) => {
@@ -113,7 +109,7 @@ export class UpdateController extends EventEmitter {
       return {
         ok: false,
         reason: "unsaved",
-        message: "Terminez l'encaissement en cours avant de redémarrer.",
+        message: "Revenez à la caisse, terminez les tickets, synchronisez les ventes et clôturez le service avant de redémarrer.",
       };
     this.set({ phase: "installing" });
     this.onInstall();

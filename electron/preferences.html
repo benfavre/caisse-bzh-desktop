@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'">
+  <title>Réglages du poste</title>
+  <link rel="stylesheet" href="preferences.css">
+  <script defer src="preferences.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand"><svg viewBox="0 0 32 32"><path d="M5 4h22v24l-5.5-3-5.5 3-5.5-3L5 28Z" fill="currentColor" stroke="none"/><path d="M11 11h10m-10 5h6" stroke="#102a43"/></svg>caisse<span>.</span>bzh</div>
+    <nav aria-label="Réglages">
+      <button data-section="general" aria-current="page"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></svg>Mon poste</button>
+      <button data-section="printing"><svg viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/></svg>Impression</button>
+      <button data-section="labels"><svg viewBox="0 0 24 24"><path d="M3 3h9l10 10-9 9L3 12Z"/><circle cx="8" cy="8" r="1.5"/></svg>Étiquettes de prix</button>
+      <button data-section="devices"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M8 6h8v4H8zM9 14h.1M12 14h.1M15 14h.1M9 17h.1M12 17h.1M15 17h.1"/></svg>Périphériques</button>
+      <button data-section="shortcuts"><svg viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>Raccourcis</button>
+    </nav>
+    <small id="version"></small>
+  </aside>
+  <main>
+    <article id="general">
+      <h1>Mon poste</h1>
+      <p>Ces réglages s’appliquent uniquement à cet ordinateur.</p>
+      <h2>Démarrage</h2>
+      <section>
+        <label>Page d’ouverture
+          <select id="startPage"><option value="caisse">Caisse</option><option value="cuisine">Cuisine</option><option value="tableau">Tableau de bord</option><option value="controle">Contrôle des billets</option></select>
+        </label>
+        <label><span>Lancer à l’ouverture de session<small id="startupHint"></small></span><input id="autostart" type="checkbox" role="switch"></label>
+      </section>
+      <h2>Pendant le service</h2>
+      <section>
+        <label><span>Garder l’écran allumé<small>Empêche la mise en veille de l’écran.</small></span><input id="keepAwake" type="checkbox" role="switch"></label>
+        <label><span>Notifications de bureau<small>Connexion, stockage et synchronisation des ventes.</small></span><input id="notifications" type="checkbox" role="switch"></label>
+        <label><span>Mode kiosque<small>Pour quitter le plein écran, utilisez <b id="kioskKey">Ctrl + Maj + K</b>.</small></span><input id="kiosk" type="checkbox" role="switch"></label>
+        <div class="row">Zoom de la caisse
+          <div class="stepper"><button id="minus" aria-label="Réduire le zoom">−</button><button id="zoom" title="Rétablir 100 %"></button><button id="plus" aria-label="Agrandir le zoom">+</button></div>
+        </div>
+      </section>
+    </article>
+    <article id="printing" hidden>
+      <h1>Impression</h1>
+      <p>Les réglages des tickets et rapports sont mémorisés pour chaque imprimante.</p>
+      <div class="print-layout">
+        <div>
+          <section class="device">
+            <label for="printer">Imprimante du poste</label>
+            <div class="picker">
+              <select id="printer"></select>
+              <button id="refresh" title="Actualiser les imprimantes" aria-label="Actualiser les imprimantes"><svg viewBox="0 0 24 24"><path d="M20 6v5h-5M20 11a8 8 0 1 0-2 7"/></svg></button>
+            </div>
+            <small id="printerHint" role="status"></small>
+            <label class="switch">Confirmer avant d’imprimer<input id="confirm" type="checkbox" role="switch"></label>
+          </section>
+          <h2>Papier et rendu</h2>
+          <section class="device options">
+            <div class="fields">
+              <label>Format du papier<select id="paper">
+                <option value="auto">Automatique</option><option value="driver">Selon le pilote</option>
+                <option value="58">Rouleau 58 mm</option><option value="80">Rouleau 80 mm</option><option value="A4">Feuille A4</option>
+              </select></label>
+              <label>Longueur de page<select id="length">
+                <option value="auto" disabled>Automatique</option><option value="200">200 mm</option><option value="250">250 mm</option><option value="300">300 mm</option><option value="500">500 mm</option>
+              </select></label>
+              <label>Exemplaires<select id="copies"><option value="1">1 exemplaire</option><option value="2">2 exemplaires</option><option value="3">3 exemplaires</option></select></label>
+              <label>Marges<select id="margins"><option value="auto">Automatiques</option><option value="none">Aucune</option><option value="printableArea">Zone imprimable</option><option value="default">Standard</option></select></label>
+              <label>Couleur<select id="color"><option value="auto">Automatique</option><option value="mono">Noir et blanc</option><option value="color">Couleur</option></select></label>
+              <label>Arrière-plans<select id="background"><option value="true">Imprimer</option><option value="false">Ignorer</option></select></label>
+            </div>
+            <small id="paperHint"></small>
+          </section>
+          <button id="reset" class="text-action">Réinitialiser le papier et le rendu</button>
+        </div>
+        <section class="sample">
+          <h2>Ticket de démonstration</h2>
+          <div class="roll">
+            <iframe title="Exemple de ticket sans vente" id="sample" sandbox="allow-scripts" tabindex="-1"></iframe>
+          </div>
+          <small>1 exemplaire · Aucune vente</small>
+          <button id="test">Imprimer le test</button>
+          <button id="pdf" title="Format de démonstration, sans les marges du pilote">Enregistrer en PDF…</button>
+        </section>
+      </div>
+    </article>
+    <article id="labels" hidden>
+      <h1>Étiquettes de prix</h1>
+      <p>Cette imprimante est indépendante de celle des tickets de caisse.</p>
+      <div class="print-layout">
+        <div>
+          <section class="device">
+            <label for="labelPrinter">Imprimante des étiquettes</label>
+            <div class="picker">
+              <select id="labelPrinter"></select>
+              <button id="refreshLabels" class="refresh" title="Actualiser les imprimantes" aria-label="Actualiser les imprimantes"><svg viewBox="0 0 24 24"><path d="M20 6v5h-5M20 11a8 8 0 1 0-2 7"/></svg></button>
+            </div>
+            <small id="labelHint" role="status"></small>
+            <label class="switch">Confirmer avant d’imprimer<input id="labelConfirm" type="checkbox" role="switch"></label>
+          </section>
+          <h2>Support et impression</h2>
+          <section class="device">
+            <label for="labelFormat">Format à l’ouverture du stock</label>
+            <select id="labelFormat"></select>
+            <small id="labelSize"></small>
+            <label class="switch">Utiliser le papier du pilote<input id="labelDriver" type="checkbox" role="switch"></label>
+            <label class="switch">Noir et blanc<input id="labelMono" type="checkbox" role="switch"></label>
+          </section>
+          <h2>Magasin</h2>
+          <section>
+            <button class="link" data-device="labels"><span>Préparer les étiquettes du stock<small>Articles, prix, modèles et quantités.</small></span><span aria-hidden="true">→</span></button>
+            <button class="link" data-device="labelHardware"><span>Imprimantes ZPL et TSPL<small>Connexion directe, résolution et espacement.</small></span><span aria-hidden="true">→</span></button>
+          </section>
+        </div>
+        <section class="sample label-sample">
+          <h2>Essai hors ligne</h2>
+          <select id="labelPattern" aria-label="Modèle de test">
+            <option value="price">Prix et code-barres</option>
+            <option value="grid">Mire d’alignement</option>
+          </select>
+          <iframe title="Aperçu de l’étiquette de test" id="labelPreview" sandbox="allow-scripts" tabindex="-1"></iframe>
+          <b id="labelCaption"></b>
+          <small id="labelGuide"></small>
+          <button id="labelTest">Imprimer une étiquette</button>
+          <button id="labelPdf">Enregistrer en PDF…</button>
+          <small>Aucun article créé.<br>Aucun mouvement de stock.</small>
+        </section>
+      </div>
+    </article>
+    <article id="devices" hidden>
+      <h1>Périphériques</h1>
+      <p>Choisissez le mode de connexion de vos appareils.</p>
+      <h2>Sur cet ordinateur</h2>
+      <section>
+        <button class="link" id="toLabels"><span>Étiquettes de prix<small>Imprimante dédiée, rouleaux, planches A4 et essais.</small></span><span aria-hidden="true">→</span></button>
+        <button class="link" id="toPrinting"><span>Impression avec le pilote<small>Imprimante, papier, marges et ticket de démonstration.</small></span><span aria-hidden="true">→</span></button>
+      </section>
+      <h2>Réglages du magasin</h2>
+      <section>
+        <button class="link" data-device="peripheriques"><span>Imprimantes et ESC/POS<small>Star TSP100 USB et impression directe, sans les réglages du pilote.</small></span><span aria-hidden="true">→</span></button>
+        <button class="link" data-device="tpe"><span>Terminal de paiement<small>Caisse-AP et vérification de la connexion sans montant.</small></span><span aria-hidden="true">→</span></button>
+      </section>
+    </article>
+    <article id="shortcuts" hidden>
+      <h1>Raccourcis clavier</h1>
+      <p>Accédez aux commandes de la caisse depuis la fenêtre principale.</p>
+      <div id="keys"></div>
+    </article>
+    <footer><span id="status" role="status"></span><button id="done">Terminé</button></footer>
+  </main>
+</body>
+</html>
