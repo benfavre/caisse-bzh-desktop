@@ -94,6 +94,12 @@ Les notes de la release (= `RELEASE_NOTES.md` au moment du tag) forment le **jou
 
 Ne jamais publier un manifeste sans tous les fichiers qu'il référence. Aucun jeton ni certificat dans le dépôt.
 
+### Vérifier les installateurs sans publier
+
+Dans **Actions → Desktop releases**, sélectionner une branche et laisser **verification_only** désactivé pour vérifier les installateurs avec la notarisation Apple et Gatekeeper. Le lancement sur une branche conserve les artefacts dans Actions. Seuls les tags de version déclenchent une publication.
+
+Pour un essai interne pendant une indisponibilité du service de notarisation, activer **verification_only** sur une branche. Les paquets Mac restent signés avec Developer ID. Les artefacts portant le suffixe `-internal` ne doivent pas être distribués. Ce mode est ignoré sur les tags.
+
 ## Signature
 
 Les premières versions ne sont pas signées : Windows affiche SmartScreen au premier lancement, macOS a une signature ad hoc. **Les versions macOS non signées ne se mettent pas à jour seules** : elles signalent une nouvelle version et renvoient vers caisse.bzh/telecharger. Pour signer : secrets Actions `CSC_LINK` / `CSC_KEY_PASSWORD` (Developer ID), `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` pour la notarisation, `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` pour Windows.
@@ -115,6 +121,8 @@ Tant que le compte entreprise n'est pas validé, laisser **preparation** activé
 Après validation du compte, réserver le nom de l'application dans Partner Center, ouvrir **Gestion du produit > Identité de l'application**, puis copier exactement **Package/Identity/Name** et **Package/Identity/Publisher**. Relancer le workflow avec **preparation** désactivé et les champs **identity_name** et **publisher** renseignés. Le quatrième numéro de version reste `0`, comme l'exige le Store. En local sur Windows : `npm run dist:store` avec `STORE_IDENTITY_NAME` et `STORE_PUBLISHER`, ou `STORE_PREPARATION=true` pour préparer la construction.
 
 L'édition Store utilise les mises à jour du Store ; elle ne contacte pas le flux de mises à jour NSIS et ne peut pas installer ces mises à jour. Le lancement automatique est désactivé dans cette première édition : l'API de registre utilisée par les installateurs classiques ne gère pas les tâches de démarrage des paquets Windows. Impression, mode kiosque et maintien de l'écran allumé restent disponibles.
+
+Le workflow compile le moteur PRISM pour Windows avant les tests. Il compare les empreintes du moteur, du catalogue et des polices dans le paquet AppX avec celles des fichiers testés. Il lance deux fois la version Store décompressée pour vérifier la restauration du ticket hors ligne.
 
 Le workflow vérifie le manifeste généré par MakeAppx, l'exécutable, les ressources et le contenu de l'application. Pour tenter un test d'installation sur le runner isolé, activer **test_install** sur une construction de préparation. Une copie reçoit un certificat temporaire, est installée et lancée, puis le paquet et le certificat sont retirés ; l'artefact non signé destiné au Store reste intact. **run_wack** tente aussi le **Windows App Certification Kit** si le kit et une session interactive sont disponibles. Un contrôle non exécuté est signalé comme tel dans le rapport. Le résultat global, les avertissements et les échecs facultatifs restent visibles ; un échec obligatoire fait échouer le workflow. Lire les résultats avant la soumission et vérifier le comportement sur Windows 10/11 : un runner Windows Server ne remplace pas la certification Microsoft ni les essais d'impression et de mise à l'échelle sur un poste réel.
 
