@@ -3,6 +3,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      verification_only:
+        description: Build signed internal test packages without submitting to Apple
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -25,6 +30,8 @@ jobs:
             flags: --mac --x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.verification_only && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - name: Checkout benfavre/bext for PRISM Perry AOT compilation
@@ -59,13 +66,22 @@ jobs:
       - name: Install PRISM Native adapter dependencies
         working-directory: .bext/tools/prism-native-adapter
         run: bun install --frozen-lockfile
+      - name: Validate portable compiler inputs
+        working-directory: .bext/tools/prism-native-adapter
+        run: bun test server/prism/compiler/input-paths.test.ts
       - name: Compile Perry AOT native worker for ${{ matrix.platform }}
         env:
           BEXT_ROOT: ${{ github.workspace }}/.bext
         run: npm run build:aot
       - run: npm test
+      - name: Diagnose native worker failure on macOS
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          sleep 5
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'prism-worker*.ips' -exec grep -E '"(exception|termination|faultingThread|triggered|vmRegionInfo)"' {} \; | cut -c1-3000 | head -15 || true
       - name: Test offline restart with the compiled worker
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' || runner.os == 'macOS'
         run: npm run test:desktop
       - name: Build installers and update manifests
         run: npm run dist -- ${{ matrix.flags }}
@@ -74,10 +90,10 @@ jobs:
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
           WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
-          REQUIRE_MAC_SIGNING: ${{ runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+          REQUIRE_MAC_SIGNING: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && 'true' || 'false' }}
       - name: Verify Windows update metadata
         if: runner.os == 'Windows'
         run: node scripts/verify-windows-update.mjs
@@ -86,32 +102,15 @@ jobs:
         env:
           WINDOWS_TEST_RUNNER: ${{ runner.environment }}
         run: ./scripts/test-windows-install.ps1
-      - name: Verify macOS signature, notarization ticket and Gatekeeper
+      - name: Verify Mac architectures, signatures and offline restart from the packages
         if: runner.os == 'macOS'
         shell: bash
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          if [[ -z "$CSC_LINK" ]]; then
-            echo "Development build uses ad-hoc signing."
-            exit 0
-          fi
-          shopt -s nullglob
-          apps=(release/mac*/*.app)
-          [[ ${#apps[@]} -ge 1 ]]
-          for app in "${apps[@]}"; do
-            codesign --verify --deep --strict --verbose=2 "$app"
-            signature="$(codesign --display --verbose=4 "$app" 2>&1)"
-            [[ "$signature" == *"Authority=Developer ID Application:"* ]]
-            [[ "$signature" == *"TeamIdentifier=$APPLE_TEAM_ID"* ]]
-            xcrun stapler validate "$app"
-            spctl --assess --type execute --verbose=2 "$app"
-            plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist"
-          done
+        run: bash scripts/verify-macos.sh ${{ matrix.platform == 'macos-x64' && 'x86_64' || 'arm64' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ matrix.platform }}
+          name: desktop-${{ matrix.platform }}${{ env.VERIFY_ONLY == 'true' && '-internal' || '' }}
           if-no-files-found: error
           path: |
             release/*.exe

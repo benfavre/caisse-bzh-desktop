@@ -122,6 +122,9 @@ const siteDir = path.join(bextRoot, "sites/pos-inklura-prism");
 rmSync(outDir, { recursive: true, force: true });
 console.log(`[build:aot] Compiling caisse.bzh Perry AOT worker into ${outDir}...`);
 const bunBin = process.platform === "win32" ? "bun.exe" : "bun";
+// The large generated checkout functions need more than the default Darwin
+// x86_64 main-thread stack. Reserve virtual address space at link time.
+const intelMac = process.platform === "darwin" && process.arch === "x64";
 const stdout = execFileSync(
   bunBin,
   [
@@ -136,7 +139,9 @@ const stdout = execFileSync(
   ],
   {
     cwd: adapterDir,
-    env: { ...process.env, PERRY_BIN: perryBin, PERRY_TARGET_CPU: "generic" },
+    env: { ...process.env, PERRY_BIN: perryBin, PERRY_TARGET_CPU: "generic",
+      ...(intelMac ? { PERRY_EXTRA_LINK_ARGS: [process.env.PERRY_EXTRA_LINK_ARGS, "-Wl,-stack_size,0x4000000"].filter(Boolean).join(" ") } : {}),
+    },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 16 * 1024 * 1024,

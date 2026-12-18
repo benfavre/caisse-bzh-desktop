@@ -14,12 +14,14 @@ try {
   # NSIS requires an unquoted /D option at the very end.
   $installer = Start-Process $setup -ArgumentList "/S /D=$folder" -Wait -PassThru
   if ($installer.ExitCode -ne 0) { throw "Installer exit code $($installer.ExitCode)" }
-  foreach ($file in 'caisse.bzh.exe', 'resources/app.asar', 'resources/app-update.yml') {
+  foreach ($file in 'caisse.bzh.exe', 'resources/app.asar', 'resources/app-update.yml', 'resources/aot/prism-worker.exe', 'resources/aot/caisse.json') {
     $expected = Get-FileHash (Join-Path 'release/win-unpacked' $file)
     $actual = Get-FileHash (Join-Path $folder $file)
     if ($expected.Hash -ne $actual.Hash) { throw "Installed file does not match the build: $file" }
   }
   if (!(Test-Path $uninstall)) { throw 'Missing NSIS uninstaller.' }
+  node scripts/test-packaged.mjs $exe
+  if ($LASTEXITCODE -ne 0) { throw 'Installed offline checkout failed.' }
   $app = Start-Process $exe -ArgumentList '--host-resolver-rules="MAP * ~NOTFOUND"' -PassThru
   $deadline = (Get-Date).AddSeconds(30)
   do {
