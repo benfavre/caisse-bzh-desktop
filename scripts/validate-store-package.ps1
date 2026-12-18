@@ -45,6 +45,16 @@ try {
   foreach ($file in $archive.Entries) {
     if ($file.FullName -match '(^|/)app-update\.yml$|\.(p12|pfx|pem|key|password|jks)$') { throw "Unexpected update feed or credential: $($file.FullName)" }
   }
+  # Validate the external native payload as well as the bundled renderer.
+  foreach ($file in 'prism-worker.exe', 'caisse.json', 'register-heading.ttf', 'register-body.ttf', 'register-mono.ttf') {
+    $resource = $archive.GetEntry("app/resources/aot/$file")
+    if (-not $resource -or $resource.Length -eq 0) { throw "Missing Store register resource: $file" }
+    $stream = $resource.Open()
+    try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+    finally { $stream.Dispose() }
+    $expected = (Get-FileHash -Path "aot/$file" -Algorithm SHA256).Hash
+    if ($actual -ne $expected) { throw "Store package differs from the tested register: $file" }
+  }
   $asarEntry = $archive.GetEntry('app/resources/app.asar')
   if (-not $asarEntry) { throw 'Missing application payload.' }
   [IO.Compression.ZipFileExtensions]::ExtractToFile($asarEntry, $payload, $true)
