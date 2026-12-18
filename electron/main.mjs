@@ -120,7 +120,7 @@ function ticketOpenInFrame() {
 function canInstall() {
   if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
   const m = merchant?.statusSummary();
-  return !ticketOpenInFrame() && !m?.pendingQueue && !m?.payments?.length && !m?.storageError && !m?.syncing;
+  return !ticketOpenInFrame() && !m?.pendingQueue && !m?.offlineSales?.pending.length && !m?.payments?.length && !m?.storageError && !m?.syncing;
 }
 
 function applyKeepAwake() {
@@ -462,7 +462,7 @@ function createWindow() {
   });
   win.on("close", (event) => {
     const state = merchant?.statusSummary();
-    const pending = state?.pendingQueue || state?.payments?.length || state?.storageError || state?.syncing;
+    const pending = state?.pendingQueue || state?.offlineSales?.pending.length || state?.payments?.length || state?.storageError || state?.syncing;
     if (!ticketOpenInFrame() && !pending) return;
     const choice = dialog.showMessageBoxSync(win, {
       type: "warning",
@@ -540,6 +540,7 @@ app.whenReady().then(async () => {
   };
 
   merchant = new MerchantBridge({
+    journal, offline: () => !net.isOnline(),
     dataDir: app.getPath("userData"),
     safeStorage,
     log,
@@ -596,7 +597,7 @@ app.whenReady().then(async () => {
             tpeConfig,
             printerConfig: printerConfigSnapshot(),
           };
-          const cached = merchant.restoreCachedForInstantBoot();
+          const cached = await merchant.restoreCachedForInstantBoot();
           if (cached) initEv.merchantBoot = cached.boot;
           else {
             const cp = merchant.loadTrainingCheckpoint();
@@ -642,7 +643,7 @@ app.whenReady().then(async () => {
       tpeConfig,
       printerConfig: printerConfigSnapshot(),
     };
-    const cachedMerchant = merchant.restoreCachedForInstantBoot();
+    const cachedMerchant = await merchant.restoreCachedForInstantBoot();
     if (cachedMerchant) {
       initEvent.merchantBoot = cachedMerchant.boot;
     } else {
@@ -780,7 +781,7 @@ app.whenReady().then(async () => {
     if (res.ok) {
       await aotWorker.dispatch({ merchantRefresh: res.boot });
       const state = merchant.statusSummary();
-      sendToast(state.storageError || state.pendingQueue ? "Tickets en attente. Vérifiez la synchronisation." : "Synchronisation terminée");
+      sendToast(state.storageError || state.pendingQueue || state.offlineSales?.pending.length || state.offlineSales?.held.length ? "Tickets en attente. Vérifiez la synchronisation." : "Synchronisation terminée");
     } else {
       sendToast("Synchronisation impossible (hors ligne)");
     }

@@ -1,4 +1,5 @@
-import { sealSession, readSession } from "./session-vault.mjs";
+import { OfflineSales } from "../electron/offline-sales.mjs";
+import { sealSession, readSession, webSalesStore } from "./session-vault.mjs";
 import { receiptHtml, matchesReceipt } from "../electron/receipt.mjs";
 import { RegisterOutbox } from "../electron/register-outbox.mjs";
 // web-bridge.mjs — Browser implementation of window.prismAot for https://app.caisse.bzh/.
@@ -42,7 +43,7 @@ const ALLOWED_API_PATHS = new Set([
   "/api/vendeurs", "/api/special-orders", "/api/web-commandes",
   "/api/team", "/api/timeclock", "/api/alerts", "/api/statistiques",
   "/api/performance", "/api/fiscal", "/api/establishment", "/api/catalogue", "/api/hw",
-  "/api/offline/lease", "/api/offline/sync", "/api/offline/rules",
+  "/api/offline/rules",
 ]);
 
 const GET_CACHE_STALE_MS = 25_000;
@@ -103,9 +104,11 @@ async function relayFetch(url, { method = "GET", headers = {}, body = null } = {
   const res = await fetch("/__caisse/fetch", {
     method: "POST",
     headers: relayHeaders,
-    signal: AbortSignal.timeout(35_000),
+    signal: AbortSignal.timeout(["/api/offline/lease", "/api/offline/rules"].includes(new URL(url).pathname) ? 5_000 : 35_000),
     body: JSON.stringify([url, { method, headers: headerEntries, body: body ?? undefined }]),
   });
+  // A relay denial is a real HTTP response, never permission to settle offline.
+  if (res.status >= 400 && res.status < 500) return { status: res.status, headers: [], body: "" };
   const payload = await res.json().catch(() => null);
   if (!res.ok || !payload || payload.error || !payload.value) {
     throw new Error(payload?.error || `relay_http_${res.status}`);
@@ -157,7 +160,25 @@ export class BrowserMerchantBridge {
     this.session = null;
     this.getCache = new Map();
     const key = name => name === "drafts" ? STORAGE_KEYS.draftQueue : STORAGE_KEYS.payments;
+    const sales = new OfflineSales({
+      store: webSalesStore, shell: "web", offline: () => !navigator.onLine,
+      persisted: async () => {
+        try { return !!(await navigator.storage?.persisted() || await navigator.storage?.persist()); }
+        catch { return false; }
+      },
+      terminal: () => this.terminalId,
+      request: async (state, path, init) => {
+        const current = this.session;
+        const res = await this.#send(state, path, init);
+        if (this.session === current && current && res.status === 200) {
+          this.networkOffline = false;
+          current.offlineCached = false;
+        }
+        return res;
+      },
+    });
     this.outbox = new RegisterOutbox({
+      sales, disconnected: () => this.networkOffline,
       load: name => localStorage.getItem(key(name)),
       save: (name, raw) => localStorage.setItem(key(name), raw),
       lock: work => navigator.locks.request("caisse.prism.register", work),
@@ -307,6 +328,7 @@ export class BrowserMerchantBridge {
     state.allowed.add(state.shop);
     this.session = state;
     if (record?.cookie) await this.#saveSession(state);
+    await this.outbox.prepare(cached.boot, false);
     return { summary: state.summary, boot: { ...this.outbox.recover(cached.boot), liveMerchant: true, offlineCached: true } };
   }
 
@@ -333,7 +355,7 @@ export class BrowserMerchantBridge {
         headers: h,
         body: hops === 0 ? body : undefined,
       });
-      if (reqPath === REGISTER_PATH && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
+      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of res.setCookie || []) {
         const pair = String(sc).split(";")[0]?.trim() || "";
         if (pair.startsWith("inkadmin_session=") && TOKEN_RE.test(pair.slice("inkadmin_session=".length))) {
@@ -413,6 +435,7 @@ export class BrowserMerchantBridge {
     await this.#saveSession(state);
     if (this.session !== state) throw new Error("session_changed");
     writeJson(STORAGE_KEYS.boot, { shopId: state.shop, summary: hydrated.summary, boot: hydrated.boot, at: Date.now() });
+    await this.outbox.prepare(hydrated.boot, true);
     hydrated.boot = this.outbox.recover(hydrated.boot);
   }
 
@@ -689,7 +712,10 @@ export class BrowserMerchantBridge {
       if (!payload || !ALLOWED_REGISTER_OPS.has(String(payload.op || ""))) return { error: "invalid" };
       payload.terminal = payload.terminal || this.terminalId;
       const session = this.session;
-      const reply = await this.outbox.submit(payload);
+      const reply = await this.outbox.submit(payload, req.offlineTicket);
+      if (reply.j.offlineReason) this.onToast?.(reply.j.offlineReason);
+      if (reply.j.offline) this.onToast?.("Vente enregistrée hors ligne · " + reply.j.sale.provisional.no);
+      if (reply.j.error === "sales_pending") this.onToast?.("Synchronisez les ventes avant la clôture.");
       if (reply.j.offlineQueued) this.onToast?.("Ticket enregistré sur cet appareil, en attente d’envoi.");
       if (reply.j.error === "drafts_pending") this.onToast?.("Synchronisez les tickets en attente avant d’encaisser.");
       if (["already_paid", "payment_uncertain"].includes(reply.j.error))
@@ -902,7 +928,7 @@ if (typeof window !== "undefined") {
   });
 
   window.addEventListener("offline", () => { merchant.networkOffline = true; });
-  // Auto-flush offline drafts when browser reconnects
+  // Reconcile offline sales, then send outstanding drafts when browser reconnects
   window.addEventListener("online", () => {
     merchant.networkOffline = false;
     merchant.flushOfflineQueue().catch(() => {});

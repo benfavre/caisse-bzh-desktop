@@ -6,6 +6,9 @@ const escape = text => String(text ?? "").replace(/[&<>"']/g, c =>
 export function matchesReceipt(doc, reply, payload, shop) {
   if (doc?.version !== 1 || doc.shopId !== shop || !doc.source?.hash || !(doc.source.seq > 0)) return false;
   const source = reply.sale || reply.refund;
+  if (doc.provisional || reply.offline) return !!(doc.provisional && reply.offline &&
+    source?.ticketId === payload.ticketId && source?.offline?.localHash === doc.source.hash &&
+    source.offline.localSeq === doc.source.seq && source.provisional?.no === source.offline.provNo);
   if (source && (source.hash !== doc.source.hash || source.seq !== doc.source.seq)) return false;
   if (!source && payload.sourceHash && payload.sourceHash !== doc.source.hash) return false;
   if (!source && payload.sourceSeq && payload.sourceSeq !== doc.source.seq) return false;

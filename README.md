@@ -2,13 +2,16 @@
 
 La version 2 exécute la caisse avec le moteur PRISM compilé dans Electron. La [version web](https://app.caisse.bzh/) utilise un Web Worker et partage le journal de reprise avec Electron. Chaque appareil conserve ses propres données.
 
-## Reprendre après une coupure
+## Encaisser pendant une coupure
 
-- La barre d’état du compte indique les opérations en attente. Ouvrez-la pour consulter les tickets, puis choisissez **Synchroniser**. Reconnectez la boutique et l’opérateur d’origine si nécessaire.
-- Les sauvegardes, déplacements et annulations sont conservés dans l’ordre. Un refus bloque les envois suivants. Vérifiez le ticket sur le serveur avant d’archiver un refus. L’archive reste sur le poste.
-- Un encaissement, un remboursement ou une clôture exige une confirmation du serveur. Aucun de ces ordres ne repart automatiquement. Si le résultat est incertain, comparez le journal fiscal et le ticket du terminal. Ne faites pas payer une deuxième fois. Lever le blocage permet une nouvelle tentative et n’envoie rien.
-- Si l’imprimante ne répond plus, vérifiez le papier et la file d’impression. Utilisez un duplicata depuis le journal si nécessaire. Une erreur d’impression ne remet pas en cause une vente confirmée.
-- Gardez le profil de l’application et les données du navigateur jusqu’à la fin des vérifications. Effacer les données locales supprime aussi les brouillons. Sans trousseau sécurisé, prévoyez une nouvelle connexion au prochain démarrage.
+1. Connectez la boutique et l’opérateur sur chaque poste. Ouvrez la barre d’état et vérifiez la date de validité de l’autorisation hors ligne et les moyens de paiement acceptés. En cas de refus, la caisse indique pourquoi. Les règles et les plafonds dépendent de la boutique.
+2. En cas de coupure, encaissez normalement avec un moyen autorisé. Vérifiez séparément toute carte encaissée sur un terminal autonome. La caisse enregistre la vente sur le poste, puis émet un **ticket provisoire** portant un numéro commençant par `H-`. Gardez ce numéro.
+3. Au retour de la connexion, les ventes sont transmises dans l’ordre avant les brouillons. Consultez la barre d’état pour voir le montant restant à transmettre et les derniers numéros définitifs. **Synchroniser** permet de relancer l’envoi. Une vente en attente de vérification doit être contrôlée par le responsable dans le journal.
+4. Si un paiement en ligne a un résultat incertain, comparez le journal et le ticket du terminal avant de lever le blocage. Ne faites pas payer le client une deuxième fois. Une panne d’imprimante ne remet pas en cause une vente enregistrée.
+
+Les remboursements et les clôtures nécessitent une connexion. Synchronisez les ventes avant de changer de service. Les sauvegardes, déplacements et annulations de tickets restent dans l’ordre. Un refus bloque les envois suivants. Vérifiez le ticket sur le serveur avant d’archiver un refus.
+
+Gardez le profil de l’application et les données du navigateur jusqu’à la fin des vérifications. Effacer les données locales supprime aussi les ventes non transmises. Electron utilise le trousseau sécurisé du système et le navigateur utilise IndexedDB. La vente hors ligne nécessite un stockage sécurisé et une autorisation du serveur pour la boutique, le mode formation ou réel et l’opérateur actifs.
 
 ## Fonctions de la version classique 1.x
 
@@ -39,7 +42,9 @@ Le [suivi des publications et signatures](docs/publication-et-signatures.md), mi
 
 ## Développer
 
-Node 22 ou plus, Bun et le dépôt Bext avec l’adaptateur PRISM et le site de caisse. Définissez `BEXT_ROOT` vers ce dépôt. Installez les dépendances de l’adaptateur avec `bun install --frozen-lockfile` dans `tools/prism-native-adapter`. Le moteur doit être compilé pour le système et l’architecture de destination.
+Node 22 ou plus, Bun et le dépôt Bext avec l’adaptateur PRISM et le site de caisse. Définissez `BEXT_ROOT` vers ce dépôt. Installez les dépendances de l’adaptateur avec `bun install --frozen-lockfile` dans `tools/prism-native-adapter`. Le moteur doit être compilé pour le système et l’architecture de destination. L’adaptateur doit transmettre le total, les remises et les taux de TVA dans `offlineTicket` (Bext `a6acdf5def` ou version compatible).
+
+Le [moteur hors ligne publié par caisse.bzh](https://caisse.bzh/islands/offline-kernel.js) est embarqué dans `electron/vendor/offline-kernel.js`. Sa somme SHA-256 est vérifiée dans `tests/offline-sales.test.mjs`. Pour le mettre à jour, vérifiez la révision publiée, remplacez le fichier généré intégralement, contrôlez la somme et relancez les tests de vente des deux applications. Pour reconstruire l’interface avec un moteur déjà validé, ajoutez `--worker-assets=/chemin/vers/la/version` après `npm run build:web --`. Ce répertoire doit se trouver en dehors de `web-dist`.
 
 ```sh
 npm ci
@@ -48,6 +53,7 @@ npm test              # inclut les régressions du journal Electron et web
 npm run test:desktop  # deux lancements hors ligne avec un ticket de formation
 npm start             # démarre le moteur local
 npm run build:web     # version web avec chargement direct du pont
+npm run test:web      # encaissement, redémarrage hors ligne et envoi simulé dans Chromium
 npm run build:web -- --relay-injects-bridge  # relais Bun de app.caisse.bzh
 npm start -- --settings  # ouvre les réglages au lancement
 npm start -- --printer-settings  # ouvre directement l’onglet Impression

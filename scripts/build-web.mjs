@@ -29,11 +29,16 @@ function findBextRoot() {
   throw new Error("BEXT_ROOT not found. Set BEXT_ROOT to a benfavre/bext checkout.");
 }
 
-const bextRoot = findBextRoot();
+// Shell-only rebuilds can reuse an already validated PRISM worker release.
+// Always run the same worker smoke test and re-hash all shell assets.
+const assets = process.argv.find(arg => arg.startsWith("--worker-assets="))?.slice("--worker-assets=".length);
+const bextRoot = assets ? root : findBextRoot();
 const adapterDir = path.join(bextRoot, "tools/prism-native-adapter");
 const siteDir = path.join(bextRoot, "sites/pos-inklura-prism");
 const bunBin = process.platform === "win32" ? "bun.exe" : "bun";
 
+if (assets && (path.resolve(assets) === outDir || path.resolve(assets).startsWith(outDir + path.sep)))
+  throw Error("Worker input must be outside web-dist");
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
@@ -41,9 +46,7 @@ mkdirSync(outDir, { recursive: true });
 const tmpDir = mkdtempSync(path.join(os.tmpdir(), "caisse-web-build-"));
 try {
   const genScript = path.join(tmpDir, "gen-web-worker.ts");
-  writeFileSync(
-    genScript,
-    `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+  const generate = `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from ${JSON.stringify(path.join(adapterDir, "server/prism/go/build.ts"))};
 import { worker } from ${JSON.stringify(path.join(adapterDir, "server/prism/go/aot/perry/index.ts"))};
@@ -109,6 +112,15 @@ writeFileSync(
   JSON.stringify({ ...metadata, ...(rules ? { rules: [] } : {}), nativeAbi: 1, merchant: true })
 );
 
+`;
+  if (assets) {
+    for (const name of ["prism-web-worker.js", "caisse.json", "register-body.ttf", "register-heading.ttf", "register-mono.ttf"])
+      copyFileSync(path.join(assets, name), path.join(outDir, name));
+  }
+  writeFileSync(genScript, (assets ? `import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+const outDir = process.argv[3];
+` : generate) + `
 // Smoke-test the minified browser worker in-process using a minimal self mock
 const workerCode = readFileSync(join(outDir, 'prism-web-worker.js'), 'utf8');
 const replies: any[] = [];
@@ -134,7 +146,7 @@ console.log(JSON.stringify({ ok: true, screen: r2.screen, treeTag: r2.tree[0] })
 
   console.log("[build:web] Compiling PRISM Browser Web Worker and assets...");
   const smokeOut = execFileSync(bunBin, [genScript, siteDir, outDir, tmpDir], {
-    cwd: adapterDir,
+    cwd: assets ? root : adapterDir,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 16 * 1024 * 1024,

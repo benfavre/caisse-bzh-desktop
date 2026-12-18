@@ -25,8 +25,8 @@ export class RegisterOutbox {
   #busy = false;
   #storageError = false;
 
-  constructor({ load, save, session, send, changed, lock, warn }) {
-    Object.assign(this, { load, save, session, send, changed, lock, warn });
+  constructor({ load, save, session, send, changed, lock, warn, sales, disconnected }) {
+    Object.assign(this, { load, save, session, send, changed, lock, warn, sales, disconnected });
   }
 
   #read(key) {
@@ -50,7 +50,20 @@ export class RegisterOutbox {
     const run = async () => {
       this.#busy = true;
       try {
-        return await (this.lock ? this.lock(work) : work());
+        const guarded = async () => {
+          const s = this.session();
+          if (s?.offlineScope) {
+            await this.sales.open(s);
+            // The encrypted sale is authoritative even when a crash or a
+            // quota error interrupted cleanup of the older draft queue.
+            const rows = this.#read("drafts");
+            const kept = rows.filter(r => r.shopId !== s.shop || r.archivedAt ||
+              !this.sales.paid(s.shop, ticket(r.payload)));
+            if (rows.length !== kept.length) this.#write("drafts", kept);
+          }
+          return work();
+        };
+        return await (this.lock ? this.lock(guarded) : guarded());
       } catch {
         this.#storageError = true;
         this.warn?.("Stockage indisponible. Vérifiez les opérations en attente avant de continuer.");
@@ -65,12 +78,25 @@ export class RegisterOutbox {
     return next;
   }
 
+  async prepare(boot, online) {
+    const s = this.session();
+    if (!this.sales || !s || boot?.shop?.id !== s.shop) return;
+    s.training = !!(boot.state?.training ?? boot.training);
+    s.offlineScope = true;
+    await this.#run(async () => {
+      if (!online || this.session() !== s) return;
+      await this.sales.drain(s);
+      if (this.session() === s) await this.sales.renew(s, !this.sales.status(s).ready);
+    });
+  }
+
   status(shop) {
     try {
       const rows = this.#read("drafts").filter(r => r.shopId === shop && !r.archivedAt);
       const payments = this.#read("payments").filter(r => r.shopId === shop && !r.confirmedAt);
       return {
         syncing: this.#busy, storageError: this.#storageError,
+        offlineSales: this.sales?.status(this.session()),
         pendingQueue: rows.length,
         pending: rows.map(r => ({ op: r.payload.op, ticket: ticket(r.payload), at: r.at, error: r.error, rejectedId: ["400", "409", "422"].includes(r.error) ? r.id : null })),
         payments: payments.map(({ id, op, at, cents, reference }) => ({ id, op, at, cents, reference })),
@@ -95,8 +121,12 @@ export class RegisterOutbox {
         if (p.op === "saveTicket" && p.ticket?.id) tickets.set(p.ticket.id, p.ticket);
         if (p.op === "voidTicket") tickets.delete(ticket(p));
       }
+      for (const id of tickets.keys()) if (this.sales?.paid(s.shop, id)) tickets.delete(id);
     } catch { this.#storageError = true; }
-    return { ...boot, state: { ...boot.state, tickets: Object.fromEntries(tickets) } };
+    const tables = { ...boot.state.tables };
+    for (const [id, table] of Object.entries(tables))
+      if (table?.ticketId && this.sales?.paid(s.shop, table.ticketId)) delete tables[id];
+    return { ...boot, state: { ...boot.state, tables, tickets: Object.fromEntries(tickets) } };
   }
 
   #current(s, shop) {
@@ -118,6 +148,11 @@ export class RegisterOutbox {
     return this.#run(async () => {
       const rows = this.#read("drafts");
       let sent = 0;
+      if (s?.offlineScope && this.#current(s, shop)) {
+        sent = await this.sales.drain(s);
+        if (this.sales.record?.entries.length) return sent;
+        if (this.#current(s, shop)) await this.sales.renew(s, manual);
+      }
       while (this.#current(s, shop)) {
         const i = rows.findIndex(r => r.shopId === shop && !r.archivedAt);
         if (i < 0) break;
@@ -147,11 +182,13 @@ export class RegisterOutbox {
     }, 0);
   }
 
-  submit(payload) {
+  submit(payload, offlineTicket) {
     const s = this.session(), shop = s?.shop;
     return this.#run(async () => {
       if (!this.#current(s, shop)) return failed("session_changed", 401);
       const id = crypto.randomUUID();
+      if (this.sales?.paid(shop, ticket(payload)) && (DRAFT.has(payload.op) || payload.op === "settle"))
+        return failed("already_paid");
       if (DRAFT.has(payload.op)) {
         const reference = ticket(payload);
         if (!reference) return failed("invalid_ticket", 400);
@@ -163,7 +200,7 @@ export class RegisterOutbox {
         const row = { id, shopId: shop, staff: staff(s), payload, at: Date.now() };
         rows.push(row);
         this.#write("drafts", rows);
-        if (older) return queued();
+        if (older || this.sales?.offline() || this.disconnected?.()) return queued();
         const res = await this.#post(s, shop, payload, id);
         if (!res.status) return queued();
         if (res.j.ok) rows.pop();
@@ -171,14 +208,41 @@ export class RegisterOutbox {
         this.#write("drafts", rows);
         return res;
       }
-      if (!FINANCIAL.has(payload.op)) return this.#post(s, shop, payload, id);
-      if (this.#read("drafts").some(r => r.shopId === shop && !r.archivedAt)) return failed("drafts_pending");
+      if (this.sales?.record?.entries.length && ["closeShift", "openShift", "setTraining"].includes(payload.op))
+        return failed("sales_pending");
+      if (!FINANCIAL.has(payload.op)) {
+        const res = await this.#post(s, shop, payload, id);
+        if (payload.op === "setTraining" && res.j.ok && this.sales?.record?.lease)
+          await this.sales.save({ ...this.sales.record, blocked: "unprepared" });
+        return res;
+      }
+      const drafts = this.#read("drafts");
+      const active = drafts.filter(r => r.shopId === shop && !r.archivedAt);
       const reference = ticket(payload);
       if (payload.op === "settle" && !reference) return failed("invalid_ticket", 400);
       const key = JSON.stringify([shop, payload.op, reference]);
       const payments = this.#read("payments").filter(recent);
       const previous = payments.find(p => p.key === key);
       if (previous) return failed(previous.confirmedAt ? "already_paid" : "payment_uncertain");
+      if (payload.op === "settle" && offlineTicket && this.sales && (this.sales.offline() || this.disconnected?.())) {
+        const mine = active.filter(r => ticket(r.payload) === reference);
+        const last = mine.at(-1)?.payload;
+        if (last?.op !== "saveTicket" || mine.some(r => r.error || r.staff !== staff(s)) ||
+            last.ticket?.id !== offlineTicket.id || reference !== offlineTicket.id) return failed("drafts_pending");
+        if (payments.some(p => p.shopId === shop && p.op === "concert" && p.reference === reference && !p.replied))
+          return failed("payment_uncertain");
+        const res = await this.sales.sell(s, last.ticket, offlineTicket, payload);
+        if (res.j.ok) {
+          try {
+            this.#write("drafts", drafts.filter(r => !mine.includes(r)));
+            this.#write("payments", payments.filter(p =>
+              p.shopId !== shop || p.op !== "concert" || p.reference !== reference));
+          } catch { this.#storageError = true; }
+        }
+        return res;
+      }
+      if (active.length) return failed("drafts_pending");
+      if (this.sales?.offline() || this.disconnected?.()) return failed("network", 0);
       payments.push({ id, key, shopId: shop, op: payload.op, reference, at: Date.now() });
       this.#write("payments", payments);
       const res = await this.#post(s, shop, payload, id);
@@ -220,6 +284,9 @@ export class RegisterOutbox {
       const payments = this.#read("payments");
       const reference = key.split(":").slice(1, -2).join(":");
       const slot = key.split(":").at(-1);
+      if (this.sales?.paid(shop, reference)) return uncertain;
+      if (this.sales?.offline() || this.disconnected?.())
+        return { ok: false, sent: false, error: "network" };
       if (!reference || !/^\d+$/.test(slot)) return { ok: false, sent: false, error: "invalid" };
       if (payments.some(p => p.shopId === shop && p.reference === reference && recent(p) &&
           (p.op === "settle" || (p.op === "concert" && p.key.split(":").at(-1) === slot)))) return uncertain;

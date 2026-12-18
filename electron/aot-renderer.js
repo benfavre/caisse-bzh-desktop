@@ -804,17 +804,20 @@
   async function refreshIndicator() {
     try {
       const st = await api.merchantStatus();
-      const reviews = st.payments?.length || 0;
+      const sales = st.offlineSales;
+      const reviews = (st.payments?.length || 0) + (sales?.held.length || 0);
       const text = [
         st.offline || navigator.onLine === false ? "Hors ligne" : st.syncing ? "Synchronisation…" : "En ligne",
         st.storageError && "Stockage indisponible",
+        (st.offline || !navigator.onLine) && sales && (sales.ready ? "Vente possible" : "Encaissement indisponible"),
+        sales?.pending.length && sales.pending.length + " vente(s) à envoyer",
         st.pendingQueue && st.pendingQueue + " en attente",
         st.pending?.some(r => r.error) && "Envoi refusé",
         reviews && reviews + " paiement(s) à vérifier",
       ].filter(Boolean).join(" · ");
       statusButton.classList.toggle("hidden", !st.active);
       document.body.classList.toggle("has-status", !!st.active);
-      statusButton.classList.toggle("attention", !!(reviews || st.pendingQueue || st.storageError || st.offline || !navigator.onLine));
+      statusButton.classList.toggle("attention", !!(reviews || sales?.pending.length || st.pendingQueue || st.storageError || st.offline || !navigator.onLine));
       if (text !== statusButton.textContent) statusButton.textContent = text;
     } catch { /* The host may still be starting. */ }
   }
@@ -825,6 +828,29 @@
   const opNames = { saveTicket: "Enregistrement", moveTicket: "Déplacement", voidTicket: "Annulation",
     settle: "Encaissement", concert: "Carte bancaire", refund: "Remboursement",
     refundLines: "Remboursement partiel", closeShift: "Clôture" };
+
+  function offlineRows(sales) {
+    if (!sales) return "";
+    const labels = { cash: "Espèces", card: "Carte", cheque: "Chèque", mobile: "Mobile" };
+    const accepted = sales.methods.filter(m => !["gift","deferred","alma","local_currency"].includes(m))
+      .map(m => labels[m] || m).join(", ");
+    const summary = sales.ready
+      ? "Vente hors ligne autorisée jusqu’au " + new Date(sales.until).toLocaleString("fr-FR") + " · " + accepted
+      : sales.reason;
+    const rows = [...sales.held, ...sales.pending, ...sales.recent];
+    const total = sales.pending.reduce((sum, r) => sum + r.cents, 0);
+    return `<section class="recovery-list" aria-label="Ventes hors ligne">
+      <strong>${escapeHtml(summary)}</strong>
+      ${sales.pending.length ? "<p>À transmettre · " + (total / 100).toFixed(2).replace(".", ",") + " €</p>" : ""}
+      ${sales.error ? "<p>Synchronisation interrompue · " + escapeHtml(sales.error) + "</p>" : ""}
+      ${rows.map(r => {
+        const state = r.status === "pending" ? "En attente d’envoi" :
+          r.status === "held" ? "À vérifier dans le journal par le responsable · " + (r.reason || "") :
+          r.status === "duplicate" ? "Déjà comptabilisée" : "Synchronisée";
+        return `<div><strong>${escapeHtml(r.no)} · ${(r.cents / 100).toFixed(2).replace(".", ",")} €</strong>
+          <small>${new Date(r.at).toLocaleString("fr-FR")} · ${escapeHtml(state)}${r.fiscalNo ? " · n° " + escapeHtml(r.fiscalNo) : ""}</small></div>`;
+      }).join("")}</section>`;
+  }
 
   function reviewRows(st) {
     const rows = [...(st.payments || []), ...(st.pending || [])];
@@ -850,6 +876,7 @@
       showModal(`
         <h2>Compte commerçant</h2>
         <p class="sub">Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>${st.staffName ? ` · Opérateur : ${escapeHtml(st.staffName)}` : ""}${st.offline ? " · <strong>Hors ligne</strong>" : " · En direct"}${st.pendingQueue ? ` · ${st.pendingQueue} en attente` : ""}</p>
+        ${offlineRows(st.offlineSales)}
         ${reviewRows(st)}
         <div class="host-actions" style="justify-content:space-between;flex-wrap:wrap;">
           <button type="button" class="host-btn host-btn-sec" id="m-sync">Synchroniser</button>

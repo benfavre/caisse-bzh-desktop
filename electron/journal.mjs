@@ -68,7 +68,7 @@ export function createJournal({ dir, safeStorage }) {
     if (keyTried) return key;
     keyTried = true;
     try {
-      if (!safeStorage || !safeStorage.isEncryptionAvailable()) return (key = null);
+      if (!safeStorage || !safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") return (key = null);
       const at = path.join(dir, KEY_FILE);
       let pem = "";
       if (existsSync(at)) {
@@ -76,7 +76,7 @@ export function createJournal({ dir, safeStorage }) {
       } else {
         const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
         pem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
-        writeFileSync(at + ".tmp", safeStorage.encryptString(pem), { mode: 0o600 });
+        writeFileSync(at + ".tmp", safeStorage.encryptString(pem), { mode: 0o600, flush: true });
         renameSync(at + ".tmp", at);
       }
       const priv = createPrivateKey(pem);
@@ -153,6 +153,13 @@ export function createJournal({ dir, safeStorage }) {
         if (r && r.sig) out[String(s)] = r.sig;
       }
       return out;
+    },
+    // The main process commits the signature and the entry together in its
+    // encrypted transaction. Never expose a signing primitive over IPC.
+    sign(entry) {
+      const k = signingKey();
+      if (!k || !validEntry(entry) || !entry.shopId) return "";
+      return cryptoSign("sha256", nativeMessage(entry.shopId, entry.registerId, entry.localSeq, entry.hash), k.priv).toString("hex");
     },
     pub() {
       const k = signingKey();
