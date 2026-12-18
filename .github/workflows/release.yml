@@ -32,12 +32,18 @@ jobs:
         with:
           repository: benfavre/bext
           path: .bext
-          token: ${{ secrets.BEXT_REPO_TOKEN || github.token }}
+          fetch-depth: 1
+          ssh-key: ${{ secrets.BEXT_DEPLOY_KEY }}
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
+      - name: Cache Perry 0.5.1665 SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/bext/prism-sdk/perry/0.5.1665
+          key: perry-0.5.1665-${{ runner.os }}-${{ runner.arch }}
       - run: npm ci
       - name: Install PRISM Native adapter dependencies
         working-directory: .bext/tools/prism-native-adapter
@@ -100,13 +106,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts
       - name: Ensure version matches release tag
         run: node -e "if ('v'+require('./package.json').version !== process.env.GITHUB_REF_NAME) process.exit(1)"
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
-          merge-multiple: true
-          path: artifacts
+          path: raw-artifacts
+      - name: Merge macOS update manifests and compute SHA256SUMS
+        run: node scripts/merge-release-artifacts.mjs raw-artifacts artifacts
       - name: Publish complete release atomically
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,18 +1,10 @@
-# caisse.bzh 1.6.7 pour Windows
+# caisse.bzh 2.0.0 — Moteur natif Pure AOT (Windows, macOS, Linux)
 
-- **Ctrl+Alt+L** ouvre les réglages des **étiquettes de prix**. Choisissez une imprimante dédiée et un format parmi quatre rouleaux et deux planches A4, ou gardez le choix du magasin.
-- Testez hors ligne un prix avec code-barres ou une mire d’alignement. Imprimez une seule étiquette ou enregistrez un PDF sans modifier le stock.
-- Ouvrez la préparation des étiquettes ou les réglages ZPL et TSPL depuis le même onglet. Le stock détermine les quantités, indépendamment des copies de tickets.
-
-- **Ctrl+Alt+P** ouvre les réglages d’impression. Chaque imprimante conserve son papier, ses marges, ses couleurs et le nombre d’exemplaires. Choisissez un rouleau de 58 ou 80 mm, une feuille A4 ou le format du pilote.
-- Activez **Confirmer avant d’imprimer** pour vérifier les options à chaque impression. Si l’imprimante est introuvable, la boîte d’impression s’ouvre sans reprendre les options de l’imprimante absente.
-- Consultez le ticket de démonstration, enregistrez-le en PDF ou imprimez un exemplaire de test sans enregistrer de vente.
-
-- Ouvrez **Réglages du poste** avec **Ctrl+,**. Vos choix de démarrage, d’affichage et de notifications sont enregistrés automatiquement sur cet ordinateur.
-- Dans **Périphériques**, ouvrez les réglages Star TSP100 USB et Caisse-AP. Si l’imprimante choisie est indisponible, la fenêtre vous prévient.
-- Retrouvez le mode kiosque, le plein écran et le zoom dans **Affichage**. Appuyez sur **F1** pour consulter les raccourcis.
-
-- Si les réglages de l’imprimante ou du terminal sont inaccessibles, choisissez **Revenir à la caisse** ou appuyez sur **Ctrl+1**. Le poste retrouve la caisse du même magasin si vous l’avez préparée pour le mode hors ligne.
-- **Réessayer maintenant** rouvre la page qui a échoué. Une réponse réseau tardive ne recharge plus la caisse après votre retour.
-- Après un changement de magasin, l’installation d’une mise à jour attend une nouvelle confirmation que les ventes sont synchronisées, les tickets terminés et le service clôturé.
-- Si des opérations restent en attente, l’avertissement à la fermeture reste actif après un changement de page.
+- **Exécution 100 % native (Pure AOT)** : la caisse tourne désormais directement sur le moteur natif compilé **PRISM / Perry** embarqué dans l'application, sans charger de page web distante. Démarrage en moins de 100 ms, réactivité instantanée à chaque touche et fonctionnement hors ligne natif.
+- **Rendu incrémental sans scintillement** : mise à jour DOM structurelle en place qui préserve le focus clavier, la position du curseur dans les champs de recherche et les visuels produits, avec isolation modale (`inert`) et validation sans perte des formulaires.
+- **Connexion marchand complète (3 onglets)** : connectez votre poste par **Mot de passe**, **Code SMS** ou **Téléphone (QR)** directement depuis la barre supérieure.
+- **Mode hors ligne résilient** : les sauvegardes, déplacements et annulations de commandes hors ligne sont enregistrés localement et synchronisés automatiquement dès le retour du réseau.
+- **Impression thermique & fallback système** : prise en charge ESC/POS (USB / réseau) avec bascule automatique sur l'impression thermique HTML silencieuse du pilote système.
+- **Téléassistance avec curseur collaboratif** : partagez votre écran avec l'équipe support Manage (curseur visible en temps réel, prise en main à la demande, arrêt instantané).
+- **Ergonomie caisse de bureau** : thème clair parchemin par défaut avec bascule **Affichage → Thème (Clair / Sombre)** et raccourcis clavier rapides (`Ctrl+F` / `/`, `Échap`, `F2` Article libre, `F4` Commandes, `F8` / `Ctrl+Entrée` Encaisser).
+- **Auto-récupération** : redémarrage automatique et transparent du moteur natif en cas d'interruption inattendue.

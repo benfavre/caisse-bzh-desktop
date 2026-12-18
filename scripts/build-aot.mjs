@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,16 +20,19 @@ const PERRY_ARCHIVES = {
   },
   "darwin-arm64": {
     name: "perry-macos-aarch64.tar.gz",
+    sha256: "08d6ee4f314cd89805e3d445068b4c6a30c7120fb8c289a3eee872cbacc21037",
     dir: "perry-macos-aarch64",
     bin: "perry",
   },
   "darwin-x64": {
     name: "perry-macos-x86_64.tar.gz",
+    sha256: "69a4bd0099769a704158a6a5700b34756a871c5722ea9c0225d845a06283e4e6",
     dir: "perry-macos-x86_64",
     bin: "perry",
   },
   "win32-x64": {
     name: "perry-windows-x86_64.zip",
+    sha256: "0677ab51c2851ccfb47afcb2b41b0dcdd24e5af0387b44748820931829481298",
     dir: "perry-windows-x86_64",
     bin: "perry.exe",
   },
@@ -60,19 +63,39 @@ async function ensurePerry() {
   if (!spec) throw new Error(`Unsupported Perry host target: ${key}`);
   const sdkBase = path.join(os.homedir(), ".local/share/bext/prism-sdk/perry", PERRY_VERSION);
   const targetDir = path.join(sdkBase, spec.dir);
-  const binPath = path.join(targetDir, spec.bin);
-  if (existsSync(binPath)) return binPath;
+  const candidates = [
+    path.join(targetDir, spec.bin),
+    path.join(targetDir, spec.dir, spec.bin),
+    path.join(targetDir, "bin", spec.bin),
+  ];
+  for (const c of candidates) if (existsSync(c)) return c;
 
   mkdirSync(targetDir, { recursive: true });
   const url = `https://github.com/PerryTS/perry/releases/download/v${PERRY_VERSION}/${spec.name}`;
   console.log(`[build:aot] Downloading Perry ${PERRY_VERSION} (${spec.name})...`);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to download ${url}: HTTP ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (spec.sha256) {
-    const actual = createHash("sha256").update(buf).digest("hex");
-    if (actual !== spec.sha256) throw new Error(`SHA-256 mismatch for ${spec.name}: ${actual}`);
+  let buf;
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      buf = Buffer.from(await res.arrayBuffer());
+      if (spec.sha256) {
+        const actual = createHash("sha256").update(buf).digest("hex");
+        if (actual !== spec.sha256) throw new Error(`SHA-256 mismatch: ${actual}`);
+      }
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 3) {
+        console.warn(`[build:aot] Attempt ${attempt} failed (${err.message}), retrying...`);
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+      }
+    }
   }
+  if (lastErr || !buf) throw new Error(`Failed to download ${url}: ${lastErr?.message || "unknown error"}`);
+
   const archiveFile = path.join(sdkBase, spec.name);
   writeFileSync(archiveFile, buf);
   if (spec.name.endsWith(".zip")) {
@@ -81,8 +104,13 @@ async function ensurePerry() {
     execFileSync("tar", ["-xzf", archiveFile, "-C", targetDir], { stdio: "inherit" });
   }
   rmSync(archiveFile, { force: true });
-  if (!existsSync(binPath)) throw new Error(`Expected Perry binary at ${binPath}`);
-  return binPath;
+  for (const c of candidates) {
+    if (existsSync(c)) {
+      if (process.platform !== "win32") chmodSync(c, 0o755);
+      return c;
+    }
+  }
+  throw new Error(`Expected Perry binary at ${candidates[0]}`);
 }
 
 const bextRoot = findBextRoot();
