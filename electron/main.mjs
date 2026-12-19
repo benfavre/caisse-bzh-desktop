@@ -571,6 +571,7 @@ app.whenReady().then(async () => {
   aotWorker = new AotWorkerHost({
     workerBin: aotPaths.workerBin,
     assetFile: aotPaths.assetFile,
+    manifestFile: aotPaths.manifestFile,
     log,
     onRequest: merchant,
     onFrame: (frame) => {
