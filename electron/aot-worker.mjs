@@ -1,30 +1,59 @@
-// aot-worker.mjs — Owns the compiled Perry AOT native executable (prism-worker /
-// prism-worker.exe) in a dedicated OS child process off Electron's UI & main
-// event loops. Serializes every JSON-line request in strict FIFO order and
-// bridges async merchant/* host requests seamlessly.
+// aot-worker.mjs - Owns the compiled PRISM AOT worker (Perry prism-worker /
+// prism-worker.exe or Bun 1.5+ AOT prism-worker / prism-worker.aot) in a
+// dedicated OS child process off Electron's UI & main event loops. Serializes
+// every JSON-line request in strict FIFO order and bridges async merchant/*
+// host requests seamlessly.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { FrameDecoder } from "./aot-frames.mjs";
 
-export function resolveAotDir({ appPath, resourcesPath, isPackaged }) {
+function readManifestFile(manifestFile) {
+  if (!manifestFile || !existsSync(manifestFile)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(manifestFile, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveWorkerCommand(manifest, workerBin, env = process.env) {
+  if (manifest?.compiler === "bun-aot" && manifest?.runtimeMode === "shared") {
+    const bunBin = String(env?.PRISM_BUN_BIN || env?.BUN_BIN || "bun").trim() || "bun";
+    return { command: bunBin, args: ["--aot-program-file", workerBin] };
+  }
+  return { command: workerBin, args: [] };
+}
+
+export function resolveAotDir({ appPath, resourcesPath, isPackaged, platform = process.platform }) {
   const candidates = isPackaged
     ? [path.join(resourcesPath, "aot"), path.join(appPath, "aot")]
     : [path.join(appPath, "aot"), path.join(resourcesPath || appPath, "aot")];
+  const defaultWorkerName = platform === "win32" ? "prism-worker.exe" : "prism-worker";
   for (const dir of candidates) {
-    const workerBin = path.join(dir, process.platform === "win32" ? "prism-worker.exe" : "prism-worker");
-    if (existsSync(workerBin) && existsSync(path.join(dir, "caisse.json"))) {
-      return { dir, workerBin, assetFile: path.join(dir, "caisse.json"), manifestFile: path.join(dir, "manifest.json") };
+    const assetFile = path.join(dir, "caisse.json");
+    if (!existsSync(assetFile)) continue;
+    const manifestFile = path.join(dir, "manifest.json");
+    const manifest = readManifestFile(manifestFile);
+    const workerName =
+      manifest?.worker === "prism-worker.aot" ? "prism-worker.aot" : defaultWorkerName;
+    const workerBin = path.join(dir, workerName);
+    if (existsSync(workerBin)) {
+      return { dir, workerBin, assetFile, manifestFile };
     }
   }
   return null;
 }
 
 export class AotWorkerHost {
-  constructor({ workerBin, assetFile, onRequest, onFrame, onError, log }) {
+  constructor({ workerBin, assetFile, manifestFile, manifest, env, onRequest, onFrame, onError, log }) {
     this.workerBin = workerBin;
     this.assetFile = assetFile;
+    this.manifestFile = manifestFile || (workerBin ? path.join(path.dirname(workerBin), "manifest.json") : null);
+    this.manifest = manifest || null;
+    this.env = env || process.env;
     this.onRequest = onRequest; // async (request) => { data } | { error }
     this.onFrame = onFrame;     // (decodedFrame, meta) => void
     this.onError = onError;     // (err) => void
@@ -43,6 +72,13 @@ export class AotWorkerHost {
     this.epoch = 0;
   }
 
+  loadManifest() {
+    if (!this.manifest) {
+      this.manifest = readManifestFile(this.manifestFile);
+    }
+    return this.manifest;
+  }
+
   loadAssetMetadata() {
     if (!this.assetMeta) {
       this.assetMeta = JSON.parse(readFileSync(this.assetFile, "utf8"));
@@ -59,7 +95,9 @@ export class AotWorkerHost {
     this.decoder.reset();
     this.epoch++;
 
-    const child = spawn(this.workerBin, [], {
+    const manifest = this.loadManifest();
+    const { command, args } = resolveWorkerCommand(manifest, this.workerBin, this.env);
+    const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
