@@ -257,8 +257,10 @@ test("build-web helpers build export-web-app args and stamp provenance SHA-256 h
 test("scripts/deploy-web-app.sh passes bash -n, is executable, and defaults to dry-run", () => {
   const scriptPath = path.join(root, "scripts/deploy-web-app.sh");
   execFileSync("bash", ["-n", scriptPath], { stdio: "pipe" });
-  const mode = statSync(scriptPath).mode & 0o777;
-  assert.equal((mode & 0o111) !== 0, true, "deploy-web-app.sh should be executable");
+  if (process.platform !== "win32") {
+    const mode = statSync(scriptPath).mode & 0o777;
+    assert.equal((mode & 0o111) !== 0, true, "deploy-web-app.sh should be executable");
+  }
 
   const out = execFileSync("bash", [scriptPath, "--dry-run"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.match(out, /DRY RUN/);
