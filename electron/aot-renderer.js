@@ -396,6 +396,10 @@
 
   function applyStyle(el, styleObj, tag, attrs) {
     const resolvedTag = tag || (el.tagName ? el.tagName.toLowerCase() : "");
+    if (globalThis.__prismDomStyle && typeof globalThis.__prismDomStyle.applyPrismStyle === "function") {
+      globalThis.__prismDomStyle.applyPrismStyle(el, styleObj, resolvedTag, attrs);
+      return;
+    }
     const css = compileInlineCss(styleObj, resolvedTag, attrs);
     if (el._prismCss !== css) {
       el._prismCss = css;

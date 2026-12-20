@@ -20,6 +20,8 @@
     "start": "electron .",
     "build:aot": "node scripts/build-aot.mjs",
     "build:web": "node scripts/build-web.mjs",
+    "sync:bext-runtime": "node scripts/sync-bext-runtime.mjs",
+    "check:bext-runtime": "node scripts/sync-bext-runtime.mjs --check",
     "test": "node --test tests/*.test.mjs",
     "pack": "electron-builder --config electron-builder.config.cjs --dir --publish never",
     "dist": "electron-builder --config electron-builder.config.cjs --publish never",
