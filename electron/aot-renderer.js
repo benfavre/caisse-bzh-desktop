@@ -207,16 +207,42 @@
     return String(val).replace(/#([0-9a-fA-F]{2})([0-9a-fA-F]{6})\b/g, (_m, a, rgb) => `#${rgb}${a}`);
   }
 
+  const NON_TOUCH_INPUT_TYPES = { checkbox: 1, radio: 1, hidden: 1, range: 1, color: 1 };
+  const CENTERABLE_LEAF_TAGS = {
+    span: 1, div: 1, p: 1, a: 1, b: 1, strong: 1, em: 1, small: 1,
+    label: 1, li: 1, h1: 1, h2: 1, h3: 1, h4: 1, h5: 1, h6: 1, header: 1, footer: 1
+  };
   const styleCssCache = new WeakMap();
-  function compileInlineCss(styleObj) {
-    if (!styleObj || typeof styleObj !== "object") return "";
-    const cached = styleCssCache.get(styleObj);
-    if (cached !== undefined) return cached;
+  function compileInlineCss(styleObj, tag, attrs) {
+    if (globalThis.__prismDomStyle && typeof globalThis.__prismDomStyle.compilePrismInlineCss === "function") {
+      return globalThis.__prismDomStyle.compilePrismInlineCss(styleObj, tag, attrs);
+    }
+    const normTag = typeof tag === "string" ? tag.toLowerCase() : "";
+    const inputType = normTag === "input" && attrs && typeof attrs.type === "string" ? attrs.type.toLowerCase() : "";
+    const isTouchControl = normTag === "button" || normTag === "select" || (normTag === "input" && !NON_TOUCH_INPUT_TYPES[inputType]);
+
+    if (!styleObj || typeof styleObj !== "object") {
+      if (normTag === "button") return "display:inline-flex;align-items:center;justify-content:center;min-height:44px;";
+      if (isTouchControl) return "min-height:44px;";
+      return "";
+    }
+
+    const cacheKey = normTag + ":" + inputType;
+    let byTag = styleCssCache.get(styleObj);
+    if (byTag) {
+      const cached = byTag.get(cacheKey);
+      if (cached !== undefined) return cached;
+    }
+
     let css = "";
     let hasBorder = false, hasBorderTop = false, hasBorderBottom = false, hasBorderLeft = false, hasBorderRight = false;
     let elevation = 0, shadowColor = "";
-    const isGrid = styleObj.display === "grid";
-    let hasWeights = false;
+    const display = typeof styleObj.display === "string" ? styleObj.display.trim() : "";
+    const isGrid = display === "grid";
+    const isHidden = display === "none";
+    let hasWeights = false, hasGapOrFlexProps = false, hasFlexDirection = false;
+    let hasHeight = false, hasMinHeight = false, hasAlignItems = false, hasJustifyContent = false;
+    let hasFlex = false, hasMinWidth = false, hasMarginBottom = false, isBorderless = false, textAlignCenter = false;
 
     for (const [k, rawV] of Object.entries(styleObj)) {
       if (typeof rawV !== "string" || !rawV.length) continue;
@@ -236,11 +262,23 @@
         continue;
       }
       const v = argbToCssColor(rawV);
-      if (k === "border-width" && v !== "0" && v !== "0px") hasBorder = true;
-      else if (k === "border-top-width" && v !== "0" && v !== "0px") hasBorderTop = true;
+      if (k === "border-width") {
+        if (v === "0" || v === "0px") isBorderless = true;
+        else hasBorder = true;
+      } else if (k === "border-top-width" && v !== "0" && v !== "0px") hasBorderTop = true;
       else if (k === "border-bottom-width" && v !== "0" && v !== "0px") hasBorderBottom = true;
       else if (k === "border-left-width" && v !== "0" && v !== "0px") hasBorderLeft = true;
       else if (k === "border-right-width" && v !== "0" && v !== "0px") hasBorderRight = true;
+      else if (k === "row-gap" || k === "column-gap") hasGapOrFlexProps = true;
+      else if (k === "flex-direction") { hasGapOrFlexProps = true; hasFlexDirection = true; }
+      else if (k === "align-items") { hasGapOrFlexProps = true; hasAlignItems = true; }
+      else if (k === "justify-content") { hasGapOrFlexProps = true; hasJustifyContent = true; }
+      else if (k === "height" && v !== "auto") hasHeight = true;
+      else if (k === "min-height" && v !== "auto") hasMinHeight = true;
+      else if (k === "flex") hasFlex = true;
+      else if (k === "min-width") hasMinWidth = true;
+      else if (k === "margin-bottom") hasMarginBottom = true;
+      else if (k === "text-align" && v === "center") textAlignCenter = true;
       css += `${k}:${v};`;
     }
     if (isGrid && !hasWeights && styleObj.columns) {
@@ -256,12 +294,33 @@
       const sc = shadowColor || "rgba(16, 40, 34, 0.10)";
       css += `box-shadow:0 ${Math.round(elevation)}px ${Math.round(elevation * 3.5)}px ${sc};`;
     }
-    styleCssCache.set(styleObj, css);
+    if (!isHidden) {
+      if (!display && hasHeight && textAlignCenter && CENTERABLE_LEAF_TAGS[normTag]) {
+        css += "display:inline-flex;";
+        if (!hasAlignItems) css += "align-items:center;";
+        if (!hasJustifyContent) css += "justify-content:center;";
+      } else if (!display && normTag === "button") {
+        css += "display:inline-flex;";
+        if (!hasAlignItems) css += "align-items:center;";
+        if (!hasJustifyContent) css += "justify-content:center;";
+      } else if (!display && hasGapOrFlexProps) {
+        css += "display:flex;";
+        if (!hasFlexDirection) css += "flex-direction:column;";
+      } else if (!display && normTag === "label" && hasMarginBottom) {
+        css += "display:block;";
+      }
+      if (isTouchControl && !hasHeight && !hasMinHeight) css += "min-height:44px;";
+      if (hasFlex && !hasMinWidth) css += "min-width:0;";
+      if ((normTag === "input" || normTag === "textarea") && isBorderless) css += "outline:none;border-radius:inherit;";
+    }
+    if (!byTag) { byTag = new Map(); styleCssCache.set(styleObj, byTag); }
+    byTag.set(cacheKey, css);
     return css;
   }
 
-  function applyStyle(el, styleObj) {
-    const css = compileInlineCss(styleObj);
+  function applyStyle(el, styleObj, tag, attrs) {
+    const resolvedTag = tag || (el.tagName ? el.tagName.toLowerCase() : "");
+    const css = compileInlineCss(styleObj, resolvedTag, attrs);
     if (el._prismCss !== css) {
       el._prismCss = css;
       if (css) el.setAttribute("style", css);
@@ -379,7 +438,7 @@
       syncAttrs(el, null, attrs, false, tag);
       if (tag === "input") el.type = attrs.type || "text";
       el.disabled = index < 0 || "disabled" in attrs;
-      applyStyle(el, style);
+      applyStyle(el, style, tag, attrs);
       el.value = String(attrs.value ?? "");
       return el;
     }
@@ -388,7 +447,7 @@
       const wrap = document.createElement("div");
       wrap._prismTag = "compact-text-1";
       wrap.className = (attrs.class ? attrs.class + " " : "") + "compact-rows";
-      applyStyle(wrap, style);
+      applyStyle(wrap, style, "div", attrs);
       patchCompactRows(wrap, null, kids);
       return wrap;
     }
@@ -399,7 +458,7 @@
     el._prismIsSvg = isSvg;
 
     syncAttrs(el, null, attrs, isSvg, tag);
-    if (!isSvg) applyStyle(el, style);
+    if (!isSvg) applyStyle(el, style, tag, attrs);
 
     if (attrs["data-image"]) {
       syncImageChild(el, String(attrs["data-image"]), attrs["aria-label"] || "");
@@ -508,7 +567,7 @@
 
     if (expectedTag === "compact-text-1") {
       dom.className = (attrs.class ? attrs.class + " " : "") + "compact-rows";
-      applyStyle(dom, style);
+      applyStyle(dom, style, "div", attrs);
       patchCompactRows(dom, prevKids, kids);
       return dom;
     }
@@ -519,7 +578,7 @@
       syncAttrs(dom, prevAttrs, attrs, false, tag);
       if (tag === "input" && dom.type !== (attrs.type || "text")) dom.type = attrs.type || "text";
       dom.disabled = index < 0 || "disabled" in attrs;
-      applyStyle(dom, style);
+      applyStyle(dom, style, tag, attrs);
       const desired = String(attrs.value ?? "");
       const keepUserText =
         document.activeElement === dom &&
@@ -531,7 +590,7 @@
     }
 
     syncAttrs(dom, prevAttrs, attrs, isSvg, tag);
-    if (!isSvg) applyStyle(dom, style);
+    if (!isSvg) applyStyle(dom, style, tag, attrs);
 
     if (tag === "select") {
       dom._prismActionIndex = index;
