@@ -82,9 +82,7 @@ upload_file() {
   local src="$1"
   local dst="$2"
   if [[ -n "${ISSH_BIN}" ]]; then
-    local cfg
-    cfg="$("${ISSH_BIN}" --config)"
-    scp -F "${cfg}" -q "${src}" "${REMOTE_HOST}:${dst}"
+    "${ISSH_BIN}" "${REMOTE_HOST}" "cat > '${dst}'" < "${src}"
   else
     scp -q "${src}" "${REMOTE_HOST}:${dst}"
   fi
