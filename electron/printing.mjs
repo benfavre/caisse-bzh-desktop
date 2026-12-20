@@ -5,18 +5,64 @@
 import { readFile, writeFile, rename } from "node:fs/promises";
 import { cleanLabels } from "./labels.mjs";
 import { START_PAGES } from "./security.mjs";
+import { isPrivateIPv4, allowedPort } from "./hardware.mjs";
+
+export const THEMES = Object.freeze(["light", "dark", "system"]);
+export const AUTO_PRINT_MODES = Object.freeze(["auto", "ask", "manual"]);
+export const IDLE_LOCK_OPTIONS = Object.freeze([0, 2, 5, 15, 30]);
+export const TILL_START_PAGES = Object.freeze([...START_PAGES, "ventes", "catalogue", "clients", "stats"]);
+
+export const DEFAULT_NETWORK_PRINTER = Object.freeze({
+  enabled: false,
+  host: "",
+  port: 9100,
+  width: 80,
+});
+
+export const DEFAULT_CASH_DRAWER = Object.freeze({
+  enabled: false,
+  autoOpenOnCash: true,
+  pin: 0,
+});
+
+export const DEFAULT_SCANNER = Object.freeze({
+  enabled: true,
+  maxIntervalMs: 90,
+  minLength: 4,
+  azertyNormalize: true,
+});
+
+export const DEFAULT_AUDIO = Object.freeze({
+  enabled: true,
+  volume: 0.35,
+});
+
+export const DEFAULT_CUSTOMER_DISPLAY = Object.freeze({
+  enabled: false,
+  displayIndex: 1,
+});
 
 export const DEFAULT_SETTINGS = Object.freeze({
   printer: "",
   labels: Object.freeze(cleanLabels()),
   printerProfiles: Object.freeze([]),
   kiosk: false,
+  kioskTouchEscape: true,
+  trayEnabled: true,
   notifications: false,
   scope: "",
   autostart: false,
   keepAwake: true,
   zoom: 1,
   startPage: "caisse",
+  theme: "light",
+  receiptAutoPrint: "auto",
+  idleLockMinutes: 0,
+  networkPrinter: DEFAULT_NETWORK_PRINTER,
+  cashDrawer: DEFAULT_CASH_DRAWER,
+  scanner: DEFAULT_SCANNER,
+  audio: DEFAULT_AUDIO,
+  customerDisplay: DEFAULT_CUSTOMER_DISPLAY,
   bounds: null,
   lastVersion: "",
 });
@@ -31,23 +77,144 @@ function cleanBounds(b) {
   return { x, y, width, height, maximized: b.maximized === true };
 }
 
+function cleanNetworkPrinter(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const host = typeof r.host === "string" && isPrivateIPv4(r.host.trim()) ? r.host.trim() : "";
+  const portNum = typeof r.port === "number" ? Math.floor(r.port) : Number.parseInt(String(r.port ?? ""), 10);
+  const port = allowedPort(portNum) ? portNum : 9100;
+  const width = r.width === 58 || r.width === "58" ? 58 : 80;
+  return { enabled: r.enabled === true && !!host, host, port, width };
+}
+
+function cleanCashDrawer(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: r.enabled === true,
+    autoOpenOnCash: r.autoOpenOnCash !== false,
+    pin: r.pin === 1 || r.pin === "1" ? 1 : 0,
+  };
+}
+
+function cleanScanner(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const ms = typeof r.maxIntervalMs === "number" && Number.isFinite(r.maxIntervalMs)
+    ? Math.max(30, Math.min(250, Math.round(r.maxIntervalMs))) : 90;
+  const minLen = typeof r.minLength === "number" && Number.isFinite(r.minLength)
+    ? Math.max(3, Math.min(20, Math.round(r.minLength))) : 4;
+  return {
+    enabled: r.enabled !== false,
+    maxIntervalMs: ms,
+    minLength: minLen,
+    azertyNormalize: r.azertyNormalize !== false,
+  };
+}
+
+function cleanAudio(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const vol = typeof r.volume === "number" && Number.isFinite(r.volume)
+    ? Math.round(Math.max(0, Math.min(1, r.volume)) * 100) / 100 : 0.35;
+  return { enabled: r.enabled !== false, volume: vol };
+}
+
+function cleanCustomerDisplay(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const idx = typeof r.displayIndex === "number" && Number.isInteger(r.displayIndex) && r.displayIndex >= 0 && r.displayIndex <= 8
+    ? r.displayIndex : 1;
+  return { enabled: r.enabled === true, displayIndex: idx };
+}
+
 export function cleanSettings(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
   const zoom = typeof r.zoom === "number" && Number.isFinite(r.zoom) ? Math.min(3, Math.max(0.5, r.zoom)) : 1;
+  const idleLock = IDLE_LOCK_OPTIONS.includes(r.idleLockMinutes) ? r.idleLockMinutes : 0;
   return {
     labels: cleanLabels(r.labels),
     printerProfiles: cleanProfiles(r.printerProfiles),
     printer: typeof r.printer === "string" ? r.printer.slice(0, 200) : "",
     kiosk: r.kiosk === true,
+    kioskTouchEscape: r.kioskTouchEscape !== false,
+    trayEnabled: r.trayEnabled !== false,
     notifications: r.notifications === true,
     scope: typeof r.scope === "string" && /^[a-z0-9_]{1,64}$/.test(r.scope) ? r.scope : "",
     autostart: r.autostart === true,
     keepAwake: r.keepAwake !== false,
     zoom: Math.round(zoom * 100) / 100,
-    startPage: START_PAGES.includes(r.startPage) ? r.startPage : "caisse",
+    startPage: TILL_START_PAGES.includes(r.startPage) ? r.startPage : "caisse",
+    theme: THEMES.includes(r.theme) ? r.theme : "light",
+    receiptAutoPrint: AUTO_PRINT_MODES.includes(r.receiptAutoPrint) ? r.receiptAutoPrint : "auto",
+    idleLockMinutes: idleLock,
+    networkPrinter: cleanNetworkPrinter(r.networkPrinter),
+    cashDrawer: cleanCashDrawer(r.cashDrawer),
+    scanner: cleanScanner(r.scanner),
+    audio: cleanAudio(r.audio),
+    customerDisplay: cleanCustomerDisplay(r.customerDisplay),
     bounds: cleanBounds(r.bounds),
     lastVersion: typeof r.lastVersion === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(r.lastVersion) ? r.lastVersion : "",
   };
+}
+
+// ESC/POS cash drawer kick pulse: ESC p m t1 t2 (pin 0 or 1, 50ms on, 500ms off)
+export function cashDrawerKickBase64(pin = 0) {
+  const p = pin === 1 ? 1 : 0;
+  return Buffer.from([0x1b, 0x70, p, 0x19, 0xfa]).toString("base64");
+}
+
+// French AZERTY top-row unshifted characters sent by HID USB barcode scanners
+// when CapsLock or OS keyboard layout drifts from US QWERTY.
+const AZERTY_DIGIT_MAP = Object.freeze({
+  "&": "1",
+  "é": "2",
+  "\"": "3",
+  "'": "4",
+  "(": "5",
+  "-": "6",
+  "è": "7",
+  "_": "8",
+  "ç": "9",
+  "à": "0",
+});
+
+export function normalizeAzertyBarcode(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  // Only convert when the token looks like an unshifted AZERTY numeric scan
+  // (contains digits or AZERTY top-row symbols, no ordinary letters).
+  if (!/^[0-9&é"'(\-è_çà]+$/.test(s)) return s;
+  let out = "";
+  for (const ch of s) out += AZERTY_DIGIT_MAP[ch] ?? ch;
+  return out;
+}
+
+const VALID_PREFERENCE_SECTIONS = new Set(["general", "printing", "labels", "devices", "shortcuts", "system"]);
+
+export function normalizePreferencesSection(section) {
+  const s = String(section || "").trim().toLowerCase();
+  if (VALID_PREFERENCE_SECTIONS.has(s)) return s;
+  if (s === "printers" || s === "printer" || s === "netprint" || s === "drawer") return "printing";
+  if (s === "tpe" || s === "scanner") return "devices";
+  if (s === "diagnostics" || s === "updates") return "system";
+  return "general";
+}
+
+// Exportable till configuration for cloning across multiple registers (zero secrets, zero window bounds).
+export function exportableSettings(settings) {
+  const clean = cleanSettings(settings);
+  const { bounds: _b, scope: _s, lastVersion: _v, ...portable } = clean;
+  return {
+    format: "caisse-bzh-till-config-1",
+    exportedAt: new Date().toISOString(),
+    settings: portable,
+  };
+}
+
+export function importableSettings(raw) {
+  const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+  if (!obj || typeof obj !== "object" || obj.format !== "caisse-bzh-till-config-1" || !obj.settings || typeof obj.settings !== "object") {
+    throw new Error("Invalid till configuration file");
+  }
+  const clean = cleanSettings(obj.settings);
+  const { bounds: _b, scope: _s, lastVersion: _v, ...portable } = clean;
+  return portable;
 }
 
 export async function loadSettings(file) {

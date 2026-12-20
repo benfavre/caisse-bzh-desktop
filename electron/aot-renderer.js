@@ -146,42 +146,118 @@
       openToolsModal();
       return true;
     }
-    if (actKey === "host:printer" || actKey === "host:netprint" || actKey === "host:drawer" || actKey === "host:labels") {
-      api.openPreferences?.("printers");
+    if (actKey === "host:labels") {
+      api.openPreferences?.("labels");
+      return true;
+    }
+    if (actKey === "host:printer" || actKey === "host:netprint" || actKey === "host:drawer") {
+      api.openPreferences?.("printing");
       return true;
     }
     return false;
+  }
+
+  let desktopPrefs = {
+    kiosk: false,
+    kioskTouchEscape: true,
+    scanner: { enabled: true, maxIntervalMs: 90, minLength: 4, azertyNormalize: true },
+    audio: { enabled: true, volume: 0.35 },
+  };
+  let audioCtx = null;
+  function playTone(kind) {
+    if (!desktopPrefs.audio?.enabled) return;
+    const vol = Math.max(0, Math.min(1, Number(desktopPrefs.audio?.volume ?? 0.35)));
+    if (vol <= 0) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+      const tone = (freq, start, dur, type = "sine") => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.002, vol * 0.22), start + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(start);
+        osc.stop(start + dur + 0.01);
+      };
+      if (kind === "scan") {
+        tone(1180, now, 0.075, "sine");
+      } else if (kind === "sale") {
+        tone(880, now, 0.09, "triangle");
+        tone(1320, now + 0.085, 0.14, "triangle");
+      } else if (kind === "error") {
+        tone(240, now, 0.16, "sawtooth");
+      }
+    } catch {}
+  }
+
+  const AZERTY_DIGIT_MAP = { "&": "1", "é": "2", "\"": "3", "'": "4", "(": "5", "-": "6", "è": "7", "_": "8", "ç": "9", "à": "0" };
+  function normalizeScannedCode(raw) {
+    const s = String(raw || "").trim();
+    if (!s || !desktopPrefs.scanner?.azertyNormalize) return s;
+    if (!/^[0-9&é"'(\-è_çà]+$/.test(s)) return s;
+    let out = "";
+    for (const ch of s) out += AZERTY_DIGIT_MAP[ch] ?? ch;
+    return out;
+  }
+
+  function applyDesktopPrefs(next) {
+    if (!next || typeof next !== "object") return;
+    desktopPrefs = {
+      ...desktopPrefs,
+      ...next,
+      scanner: { ...desktopPrefs.scanner, ...(next.scanner || {}) },
+      audio: { ...desktopPrefs.audio, ...(next.audio || {}) },
+    };
+    const bar = document.getElementById("kiosk-bar");
+    if (bar) bar.classList.toggle("hidden", !(desktopPrefs.kiosk && desktopPrefs.kioskTouchEscape));
   }
 
   async function openToolsModal() {
     const st = await api.merchantStatus();
     const isDark = currentTheme === "dark";
     showModal(`
-      <h2>Outils & réglages</h2>
-      <p class="sub">${st?.active ? `Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>` : "Mode formation local — connectez votre boutique pour synchroniser."}</p>
-      <div class="modal-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;">
-        <button type="button" class="btn-primary" id="tl-merchant">${st?.active ? "Compte boutique" : "Connexion boutique"}</button>
-        <button type="button" class="btn-ghost" id="tl-theme">${isDark ? "Passer en thème clair" : "Passer en thème sombre"}</button>
-        <button type="button" class="btn-ghost" id="tl-tpe">Terminal carte (TPE)</button>
-        <button type="button" class="btn-ghost" id="tl-rs">Téléassistance</button>
+      <h2>Outils et réglages</h2>
+      <p class="sub">${st?.active ? `Boutique active : <strong>${escapeHtml(st.shopName || st.shopId)}</strong>` : "Mode formation local : connectez votre boutique pour synchroniser."}</p>
+      <div class="host-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;">
+        <button type="button" class="host-btn host-btn-pri" id="tl-merchant">${st?.active ? "Compte boutique" : "Connexion boutique"}</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-prefs">Réglages du poste</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-reprint">Réimprimer dernier ticket</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-drawer">Ouvrir le tiroir-caisse</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-theme">${isDark ? "Passer en thème clair" : "Passer en thème sombre"}</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-tpe">Terminal carte (TPE)</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-rs">Téléassistance</button>
+        <button type="button" class="host-btn host-btn-sec" id="tl-close">Fermer</button>
       </div>
-      <div class="modal-actions" style="margin-top:12px;">
-        <button type="button" class="btn-ghost" id="tl-close">Fermer</button>
-      </div>
-    `, (card) => {
-      card.querySelector("#tl-close").onclick = closeModal;
-      card.querySelector("#tl-merchant").onclick = () => openMerchantModal();
-      card.querySelector("#tl-tpe").onclick = () => openTpeModal();
-      card.querySelector("#tl-rs").onclick = () => openRemoteSupportModal();
-      card.querySelector("#tl-theme").onclick = () => {
-        const next = currentTheme === "dark" ? "light" : "dark";
-        currentTheme = next;
-        document.body.classList.toggle("dark", next === "dark");
-        try { localStorage.setItem("caisse.prism.theme.v1", JSON.stringify(next)); } catch {}
-        api.resize({ width: window.innerWidth, dark: next === "dark" });
-        closeModal();
-        showToast(next === "dark" ? "Thème sombre activé" : "Thème clair activé");
-      };
+    `, {
+      onMount(card) {
+        card.querySelector("#tl-close").onclick = closeModal;
+        card.querySelector("#tl-merchant").onclick = () => openMerchantModal();
+        card.querySelector("#tl-prefs").onclick = () => { closeModal(); api.openPreferences?.("general"); };
+        card.querySelector("#tl-reprint").onclick = async () => { closeModal(); await api.reprintLast?.(); };
+        card.querySelector("#tl-drawer").onclick = async () => { closeModal(); await api.kickDrawer?.(); };
+        card.querySelector("#tl-tpe").onclick = () => openTpeModal();
+        card.querySelector("#tl-rs").onclick = () => openRemoteSupportModal();
+        card.querySelector("#tl-theme").onclick = async () => {
+          const next = currentTheme === "dark" ? "light" : "dark";
+          if (api.setTheme) {
+            await api.setTheme(next);
+          } else {
+            currentTheme = next;
+            document.body.classList.toggle("dark", next === "dark");
+            api.resize({ width: window.innerWidth, dark: next === "dark" });
+          }
+          closeModal();
+          showToast(next === "dark" ? "Thème sombre activé" : "Thème clair activé");
+        };
+      },
     });
   }
 
@@ -813,17 +889,22 @@
         if (b && !b.disabled && !b.closest("[inert]")) { ev.preventDefault(); b.click(); return; }
       }
 
-      // USB keyboard-wedge barcode scanner detector
-      const now = performance.now();
-      if (now - scanLastAt > 90) scanBuf = "";
-      if (ev.key === "Enter" && scanBuf.length >= 4) {
-        const code = scanBuf;
-        scanBuf = "";
-        ev.preventDefault();
-        api.barcode(code);
-      } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-        scanBuf += ev.key;
-        scanLastAt = now;
+      // USB / Bluetooth keyboard-wedge barcode scanner detector (with optional AZERTY normalization)
+      if (desktopPrefs.scanner?.enabled !== false) {
+        const maxGap = Number(desktopPrefs.scanner?.maxIntervalMs || 90);
+        const minLen = Number(desktopPrefs.scanner?.minLength || 4);
+        const now = performance.now();
+        if (now - scanLastAt > maxGap) scanBuf = "";
+        if (ev.key === "Enter" && scanBuf.length >= minLen) {
+          const code = normalizeScannedCode(scanBuf);
+          scanBuf = "";
+          ev.preventDefault();
+          playTone("scan");
+          api.barcode(code);
+        } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+          scanBuf += ev.key;
+          scanLastAt = now;
+        }
       }
     }
   });
@@ -1190,6 +1271,7 @@
       <div class="host-field"><label for="t-port">Port TCP</label><input id="t-port" type="number" value="${Number(cfg.port || 8888)}"></div>
       <div class="host-field"><label for="t-till">N° caisse</label><input id="t-till" value="${escapeHtml(cfg.till || "01")}" maxlength="4"></div>
       <div class="host-actions">
+        <button type="button" class="host-btn host-btn-sec" id="t-probe">Tester liaison</button>
         <button type="button" class="host-btn host-btn-sec" id="t-sim">Simuler 12,50 €</button>
         <button type="button" class="host-btn host-btn-sec" id="t-cancel">Fermer</button>
         <button type="button" class="host-btn host-btn-pri" id="t-save">Enregistrer</button>
@@ -1197,6 +1279,24 @@
     `, {
       onMount(card) {
         card.querySelector("#t-cancel").onclick = closeModal;
+        card.querySelector("#t-probe").onclick = async () => {
+          const btn = card.querySelector("#t-probe");
+          const host = card.querySelector("#t-host").value.trim();
+          const port = Number(card.querySelector("#t-port").value || 8888);
+          btn.disabled = true;
+          try {
+            const r = await api.tpeProbe?.(host, port);
+            if (r?.ok) {
+              playTone("scan");
+              showToast(`TPE joignable sur ${host}:${port}`);
+            } else {
+              playTone("error");
+              showToast(`TPE injoignable : ${r?.error || "échec connexion"}`);
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        };
         card.querySelector("#t-sim").onclick = async () => {
           const r = await api.tpeSimulate(1250, 0);
           showToast(`Concert simulation : ${r?.state || "ok"}`);
@@ -1461,7 +1561,12 @@
   });
 
   api.onFrame((frame) => mountFrame(frame));
-  api.onToast((msg) => showToast(msg));
+  api.onToast((msg) => {
+    const text = String(msg || "");
+    if (/ticket envoyé|ticket imprimé|vente validée/i.test(text)) playTone("sale");
+    else if (/échec|introuvable|impossible|erreur/i.test(text)) playTone("error");
+    showToast(text);
+  });
   api.onTheme?.((theme) => {
     currentTheme = theme === "dark" ? "dark" : "light";
     document.body.classList.toggle("dark", currentTheme === "dark");
@@ -1469,6 +1574,12 @@
     prevDialogTuple = null;
     api.resize({ width: window.innerWidth, dark: currentTheme === "dark" });
   });
+  api.onPrefs?.((prefs) => applyDesktopPrefs(prefs));
+
+  const kioskPrefsBtn = document.getElementById("kiosk-prefs");
+  const kioskExitBtn = document.getElementById("kiosk-exit");
+  if (kioskPrefsBtn) kioskPrefsBtn.onclick = () => api.openPreferences?.("general");
+  if (kioskExitBtn) kioskExitBtn.onclick = () => api.exitKiosk?.();
   api.onModal(async (modal) => {
     if (modal === "merchant" || modal === "sync") openMerchantModal();
     else if (modal === "shops") {
@@ -1489,16 +1600,23 @@
     }, 120);
   });
 
-  // Boot the Pure AOT native worker immediately in crisp warm light theme
+  // Boot the Pure AOT native worker immediately in the saved theme
   (async () => {
     try {
       const res = await api.boot({ width: window.innerWidth, dark: false });
+      if (res?.prefs) applyDesktopPrefs(res.prefs);
       if (res?.theme === "dark") {
         currentTheme = "dark";
         document.body.classList.add("dark");
       }
       if (res?.images) embeddedImages = res.images;
       if (res?.frame) mountFrame(res.frame);
+      if (res?.startTabAct) {
+        setTimeout(() => {
+          const tabBtn = appEl.querySelector(`[data-act="${res.startTabAct}"]`);
+          if (tabBtn && !tabBtn.closest("[inert]")) tabBtn.click();
+        }, 60);
+      }
       refreshIndicator();
     } catch (err) {
       splashEl.innerHTML = `<div class="splash-card"><div class="splash-mark">caisse.bzh</div><p class="sub" style="margin-top:12px;color:#b91c1c;">Erreur démarrage AOT : ${escapeHtml(err?.message || err)}</p></div>`;

@@ -61,6 +61,33 @@ button:disabled {
   opacity: 0.55;
 }
 .hidden { display: none !important; }
+.kiosk-bar {
+  position: fixed;
+  top: 6px;
+  right: 10px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(16, 42, 67, 0.78);
+  color: #fff;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+.kiosk-bar button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+.kiosk-bar button:hover {
+  background: rgba(255, 255, 255, 0.26);
+  filter: none;
+}
 
 /* Subtle native scrollbars */
 ::-webkit-scrollbar { width: 7px; height: 7px; }

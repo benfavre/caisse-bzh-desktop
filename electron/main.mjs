@@ -6,19 +6,37 @@ import { receiptHtml, printOutcome } from "./receipt.mjs";
 // merchant vault, P-256 offline journal, and Manage Remote Support cursor.
 // Zero remote https://caisse.bzh web pages are loaded in the Electron window.
 
-import { app, BrowserWindow, Menu, Notification, clipboard, desktopCapturer, dialog, ipcMain, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell } from "electron";
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell } from "electron";
 import path from "node:path";
 import os from "node:os";
 import { existsSync } from "node:fs";
 import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import electronUpdater from "electron-updater";
-import { APP_ORIGIN, externalUrl, START_PAGES } from "./security.mjs";
-import { exchange as hwExchange, TargetStore, portUse } from "./hardware.mjs";
+import { APP_ORIGIN, externalUrl } from "./security.mjs";
+import { exchange as hwExchange, TargetStore, portUse, isPrivateIPv4, allowedPort } from "./hardware.mjs";
 import { spoolRaw } from "./spooler.mjs";
 import { UpdateController, nightlyInstallDue, isNewerVersion } from "./updater.mjs";
 import { manualCheck, updateCheckItem, updateStatus } from "./update-menu.mjs";
-import { loadSettings, saveSettings, printOptions, printProfile, changePrintProfile, demoPdfOptions, visibleBounds, autostartDesktopEntry, DEFAULT_SETTINGS } from "./printing.mjs";
+import {
+  loadSettings,
+  saveSettings,
+  printOptions,
+  printProfile,
+  changePrintProfile,
+  demoPdfOptions,
+  visibleBounds,
+  autostartDesktopEntry,
+  DEFAULT_SETTINGS,
+  THEMES,
+  AUTO_PRINT_MODES,
+  IDLE_LOCK_OPTIONS,
+  TILL_START_PAGES,
+  cashDrawerKickBase64,
+  exportableSettings,
+  importableSettings,
+} from "./printing.mjs";
+import { extractCustomerDisplayState } from "./customer-display.mjs";
 import { createLogger } from "./log.mjs";
 import { desktopDistribution } from "./distribution.mjs";
 import { changeLabelSetting, DEFAULT_LABEL_FORMAT, LABEL_FORMATS, labelOptions, labelPdfOptions } from "./labels.mjs";
@@ -36,9 +54,12 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win = null;
+let customerWin = null;
+let tray = null;
 let controller = null;
 let checkFromMenu;
 let openPreferences;
+let approveTarget = async () => false;
 let settings = { ...DEFAULT_SETTINGS };
 let settingsFile = "";
 let awakeId = null;
@@ -54,6 +75,9 @@ let journal = null;
 let targets = null;
 let currentFrame = null;
 let currentTheme = "light";
+let lastSealedReceipt = null;
+let lastSaleSummary = null;
+let idleLockTriggered = false;
 let workerRecovering = false;
 
 if (process.platform === "win32" && !process.windowsStore) app.setAppUserModelId("bzh.caisse.desktop");
@@ -99,8 +123,9 @@ function openHostModal(name) {
 
 const CHANGELOG_URL = APP_ORIGIN + "/nouveautes/application-de-bureau";
 const shown = new Set();
-function notify(title, body, onClick) {
+function notify(title, body, onClick, { force = false } = {}) {
   try {
+    if (!force && !settings.notifications) return;
     if (!Notification.isSupported()) return;
     const n = new Notification({ title, body, silent: true });
     shown.add(n);
@@ -108,6 +133,129 @@ function notify(title, body, onClick) {
     n.on("close", () => shown.delete(n));
     n.show();
   } catch {}
+}
+
+function resolvedTheme() {
+  if (settings.theme === "dark") return "dark";
+  if (settings.theme === "system") return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+  return "light";
+}
+
+function rendererPrefsSnapshot() {
+  return {
+    kiosk: !!settings.kiosk,
+    kioskTouchEscape: settings.kioskTouchEscape !== false,
+    scanner: settings.scanner,
+    audio: settings.audio,
+    theme: resolvedTheme(),
+  };
+}
+
+function pushPrefsToRenderer() {
+  if (win && !win.isDestroyed()) win.webContents.send("aot:prefs", rendererPrefsSnapshot());
+}
+
+function applyTheme() {
+  const next = resolvedTheme();
+  if (currentTheme !== next) {
+    currentTheme = next;
+    if (win && !win.isDestroyed()) win.webContents.send("aot:theme", next);
+  }
+  pushCustomerDisplay();
+}
+
+function startPageTabAct(startPage) {
+  if (startPage === "ventes") return "tab:floor";
+  if (startPage === "catalogue") return "tab:catalog";
+  if (startPage === "clients") return "tab:clients";
+  if (startPage === "stats") return "tab:stats";
+  return null;
+}
+
+function pushCustomerDisplay() {
+  if (!customerWin || customerWin.isDestroyed()) return;
+  const m = merchant?.statusSummary() || {};
+  const payload = extractCustomerDisplayState(currentFrame, {
+    shopName: m.active ? (m.shopName || m.shopId || "caisse.bzh") : "caisse.bzh",
+    theme: currentTheme,
+    lastSale: lastSaleSummary,
+  });
+  customerWin.webContents.send("cd:update", payload);
+}
+
+function syncCustomerDisplay() {
+  const cfg = settings.customerDisplay || { enabled: false, displayIndex: 1 };
+  if (!cfg.enabled) {
+    if (customerWin && !customerWin.isDestroyed()) customerWin.close();
+    customerWin = null;
+    return;
+  }
+  const displays = screen.getAllDisplays();
+  const idx = Math.min(Math.max(0, Number(cfg.displayIndex || 0)), Math.max(0, displays.length - 1));
+  const targetDisplay = displays[idx] || screen.getPrimaryDisplay();
+  const isSecondary = displays.length > 1 && targetDisplay.id !== screen.getPrimaryDisplay().id;
+  if (customerWin && !customerWin.isDestroyed()) {
+    if (isSecondary) {
+      customerWin.setBounds(targetDisplay.bounds);
+      customerWin.setFullScreen(true);
+    }
+    pushCustomerDisplay();
+    return;
+  }
+  customerWin = new BrowserWindow({
+    x: isSecondary ? targetDisplay.bounds.x : undefined,
+    y: isSecondary ? targetDisplay.bounds.y : undefined,
+    width: isSecondary ? targetDisplay.bounds.width : 820,
+    height: isSecondary ? targetDisplay.bounds.height : 540,
+    fullscreen: isSecondary,
+    autoHideMenuBar: true,
+    title: "Afficheur client · caisse.bzh",
+    backgroundColor: currentTheme === "dark" ? "#0f171c" : "#fbf7ee",
+    webPreferences: {
+      preload: path.join(here, "customer-display-preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  customerWin.removeMenu();
+  customerWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  customerWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  customerWin.webContents.once("did-finish-load", () => pushCustomerDisplay());
+  customerWin.on("closed", () => { customerWin = null; });
+  customerWin.loadFile(path.join(here, "customer-display.html")).catch(() => customerWin?.close());
+}
+
+function syncTray() {
+  if (!settings.trayEnabled) {
+    if (tray) { tray.destroy(); tray = null; }
+    return;
+  }
+  if (!tray) {
+    try {
+      const iconPath = path.join(here, "..", "build", "icon.png");
+      if (!existsSync(iconPath)) return;
+      const img = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
+      tray = new Tray(img);
+      tray.setToolTip("caisse.bzh");
+      tray.on("click", () => focusTill());
+    } catch (e) {
+      log.warn("tray init", e);
+      return;
+    }
+  }
+  const m = merchant?.statusSummary() || { active: false };
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Afficher la caisse", click: () => focusTill() },
+    { label: "Réglages du poste…", click: () => { focusTill(); openPreferences?.("general"); } },
+    { type: "separator" },
+    { label: "Réimprimer le dernier ticket", enabled: !!lastSealedReceipt, click: () => printSealedReceipt(lastSealedReceipt, { auto: false }) },
+    { label: "Ouvrir le tiroir-caisse", enabled: !!settings.cashDrawer?.enabled, click: () => openCashDrawer() },
+    ...(m.active ? [{ label: "Synchroniser maintenant", click: () => { merchant.flushOfflineQueue(true).catch(() => {}); } }] : []),
+    { type: "separator" },
+    { label: "Quitter caisse.bzh", click: () => app.quit() },
+  ]));
 }
 
 function ticketOpenInFrame() {
@@ -154,12 +302,68 @@ async function printersList() {
 }
 
 function printerConfigSnapshot() {
+  const autoMode = settings.receiptAutoPrint || "auto";
+  const hasPrinter = !!(settings.networkPrinter?.enabled && settings.networkPrinter?.host) || !!settings.printer;
   return {
     printer: settings.printer || "",
+    networkPrinter: settings.networkPrinter,
+    cashDrawer: settings.cashDrawer,
     profile: printProfile(settings),
     labels: settings.labels,
-    autoPrint: !!settings.printer,
+    receiptAutoPrint: autoMode,
+    autoPrint: autoMode !== "manual" && hasPrinter,
   };
+}
+
+function isCashReceipt(printDoc) {
+  if (!printDoc || typeof printDoc !== "object") return false;
+  const label = String(printDoc.paymentMethod || printDoc.method || printDoc.paymentLabel || "").toLowerCase();
+  if (/cash|esp[eè]ce/.test(label)) return true;
+  if (Array.isArray(printDoc.payments)) {
+    return printDoc.payments.some((p) => /cash|esp[eè]ce/.test(String(p?.method || p?.type || p?.label || "").toLowerCase()));
+  }
+  return false;
+}
+
+async function probeTcpTarget(host, port) {
+  const h = String(host || "").trim();
+  const p = Number(port || 0);
+  if (!isPrivateIPv4(h)) return { ok: false, host: h, port: p, error: "Adresse IPv4 privée requise (192.168.x.x, 10.x.x.x, 172.16-31.x.x)" };
+  if (!allowedPort(p)) return { ok: false, host: h, port: p, error: "Port TCP non autorisé" };
+  const r = await hwExchange(
+    { host: h, port: p, data: "", read: 0, timeoutMs: 3500 },
+    { store: targets, approve: approveTarget }
+  );
+  return { ok: !!r.ok, host: h, port: p, error: r.error || "" };
+}
+
+async function openCashDrawer({ quiet = false } = {}) {
+  const kick = cashDrawerKickBase64(settings.cashDrawer?.pin === 1 ? 1 : 0);
+  const netP = settings.networkPrinter;
+  if (netP?.enabled && netP.host) {
+    const r = await hwExchange(
+      { host: netP.host, port: netP.port || 9100, data: kick, read: 0, timeoutMs: 4000 },
+      { store: targets, approve: approveTarget }
+    );
+    if (r.ok) {
+      if (!quiet) sendToast(`Tiroir ouvert via ${netP.host}:${netP.port || 9100}`);
+      return { ok: true };
+    }
+    if (!quiet) sendToast(`Échec tiroir réseau : ${r.error || "injoignable"}`);
+    return { ok: false, error: r.error || "injoignable" };
+  }
+  const printers = await printersList().catch(() => []);
+  if (settings.printer && printers.some((p) => p.name === settings.printer)) {
+    const r = await spoolRaw({ printer: settings.printer, data: kick }, { listPrinters: () => Promise.resolve(printers) });
+    if (r.ok) {
+      if (!quiet) sendToast(`Tiroir ouvert via ${settings.printer}`);
+      return { ok: true };
+    }
+    if (!quiet) sendToast(`Échec tiroir USB : ${r.error || "erreur"}`);
+    return { ok: false, error: r.error || "erreur" };
+  }
+  if (!quiet) sendToast("Configurez une imprimante thermique (USB ou LAN 9100) pour ouvrir le tiroir");
+  return { ok: false, error: "Aucune imprimante thermique configurée" };
 }
 
 async function printDemo(parent = win, pdf = false, pattern = null) {
@@ -201,23 +405,55 @@ async function printDemo(parent = win, pdf = false, pattern = null) {
 async function printSealedReceipt(printDoc, { auto = false } = {}) {
   if (!printDoc) {
     if (!auto) sendToast("Aucun ticket scellé récent à imprimer");
-    return;
+    return { ok: false, error: "Aucun ticket scellé récent" };
   }
+  if (auto) {
+    lastSealedReceipt = printDoc;
+    lastSaleSummary = {
+      totalCents: Number(printDoc.totalCents ?? printDoc.total ?? 0),
+      changeCents: Number(printDoc.changeCents ?? printDoc.change ?? 0),
+      method: String(printDoc.paymentLabel || printDoc.paymentMethod || ""),
+      at: Date.now(),
+    };
+    pushCustomerDisplay();
+    syncTray();
+    if (settings.cashDrawer?.enabled && settings.cashDrawer.autoOpenOnCash && isCashReceipt(printDoc)) {
+      openCashDrawer({ quiet: true }).catch(() => {});
+    }
+    if (settings.receiptAutoPrint === "manual") {
+      return { ok: true, skipped: true };
+    }
+  }
+
+  const netP = settings.networkPrinter;
+  const forceConfirm = auto && settings.receiptAutoPrint === "ask";
+  if (!forceConfirm && printDoc.escposBase64 && netP?.enabled && netP.host) {
+    const r = await hwExchange(
+      { host: netP.host, port: netP.port || 9100, data: printDoc.escposBase64, read: 0, timeoutMs: 5000 },
+      { store: targets, approve: approveTarget }
+    );
+    if (r.ok) {
+      sendToast(`Ticket envoyé à ${netP.host}:${netP.port || 9100}`);
+      return { ok: true };
+    }
+    log.warn("lan escpos print failed", r.error);
+  }
+
   const printers = await printersList().catch(() => []);
-  if (printDoc.escposBase64 && settings.printer && printers.some((p) => p.name === settings.printer)) {
+  if (!forceConfirm && printDoc.escposBase64 && settings.printer && printers.some((p) => p.name === settings.printer)) {
     const r = await spoolRaw({ printer: settings.printer, data: printDoc.escposBase64 }, { listPrinters: () => Promise.resolve(printers) });
     if (printOutcome(r) === "uncertain") {
       sendToast("Impression incertaine. Vérifiez la sortie avant de demander un duplicata.");
-      return;
+      return { ok: false, error: "uncertain" };
     }
     if (r.ok) {
       sendToast(`Ticket envoyé à ${settings.printer}`);
-      return;
+      return { ok: true };
     }
   }
   // OS-driver thermal receipt fallback (Star TSP100, Epson driver, PDF/dialog)
-  if (!auto || settings.printer) {
-    const opts = printOptions(settings, printers);
+  if (!auto || settings.printer || forceConfirm) {
+    const opts = { ...printOptions(settings, printers), ...(forceConfirm ? { silent: false } : {}) };
     const w = new BrowserWindow({ show: false, width: 320, height: 640, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     try {
       const html = receiptHtml(printDoc);
@@ -225,13 +461,16 @@ async function printSealedReceipt(printDoc, { auto = false } = {}) {
       const r = await new Promise((resolve) => w.webContents.print(opts, (ok, reason) => resolve({ ok, reason })));
       if (r.ok) sendToast(opts.silent ? `Ticket envoyé à ${opts.deviceName}` : "Ticket imprimé");
       else if (r.reason && r.reason !== "cancelled") sendToast(`Échec impression : ${r.reason}`);
+      return { ok: !!r.ok, error: r.ok ? null : String(r.reason || "") };
     } catch (e) {
       log.warn("receipt html print", e);
       sendToast("Opération validée. Vérifiez le ticket avant de demander un duplicata.");
+      return { ok: false, error: String(e?.message || e) };
     } finally {
       if (!w.isDestroyed()) w.destroy();
     }
   }
+  return { ok: false, error: "Aucune imprimante" };
 }
 
 function diagnostics() {
@@ -249,11 +488,53 @@ function diagnostics() {
 }
 
 function preferenceSnapshot() {
-  const { startPage, keepAwake, kiosk, notifications, zoom, printer } = settings;
+  const {
+    startPage,
+    keepAwake,
+    kiosk,
+    kioskTouchEscape,
+    trayEnabled,
+    notifications,
+    zoom,
+    printer,
+    theme,
+    receiptAutoPrint,
+    idleLockMinutes,
+    networkPrinter,
+    cashDrawer,
+    scanner,
+    audio,
+    customerDisplay,
+  } = settings;
+  const primaryId = screen.getPrimaryDisplay().id;
+  const displays = screen.getAllDisplays().map((d) => ({
+    id: d.id,
+    width: d.bounds.width,
+    height: d.bounds.height,
+    primary: d.id === primaryId,
+  }));
   return {
-    startPage, keepAwake, kiosk, notifications, zoom, printer,
-    profile: printProfile(settings), labels: settings.labels,
-    autostart: autostartSupported() && settings.autostart, autostartSupported: autostartSupported(),
+    startPage,
+    keepAwake,
+    kiosk,
+    kioskTouchEscape,
+    trayEnabled,
+    notifications,
+    zoom,
+    printer,
+    theme,
+    receiptAutoPrint,
+    idleLockMinutes,
+    networkPrinter,
+    cashDrawer,
+    scanner,
+    audio,
+    customerDisplay,
+    displays,
+    profile: printProfile(settings),
+    labels: settings.labels,
+    autostart: autostartSupported() && settings.autostart,
+    autostartSupported: autostartSupported(),
   };
 }
 
@@ -269,14 +550,38 @@ async function savePreference(key, value) {
     pushHardwareConfigToWorker();
     return preferenceSnapshot();
   }
+  if (key === "networkPrinter") {
+    if (!value || typeof value !== "object") throw new Error("Invalid network printer");
+    const host = String(value.host || "").trim();
+    if (value.enabled && !isPrivateIPv4(host)) throw new Error("Adresse IPv4 privée requise (192.168.x.x, 10.x.x.x, 172.16-31.x.x)");
+    await update({ networkPrinter: value });
+    pushHardwareConfigToWorker();
+    return preferenceSnapshot();
+  }
+  if (["cashDrawer", "scanner", "audio", "customerDisplay"].includes(key)) {
+    if (!value || typeof value !== "object") throw new Error("Invalid preference object");
+    await update({ [key]: value });
+    if (key === "customerDisplay") syncCustomerDisplay();
+    if (key === "cashDrawer") syncTray();
+    pushPrefsToRenderer();
+    pushHardwareConfigToWorker();
+    return preferenceSnapshot();
+  }
   if (key === "printer") {
     if (typeof value !== "string" || (value && !(await printersList()).some((p) => p.name === value)))
       throw new Error("Printer unavailable");
   } else if (key === "startPage") {
-    if (!START_PAGES.includes(value)) throw new Error("Unknown start page");
+    if (!TILL_START_PAGES.includes(value)) throw new Error("Unknown start page");
+  } else if (key === "theme") {
+    if (!THEMES.includes(value)) throw new Error("Unknown theme");
+  } else if (key === "receiptAutoPrint") {
+    if (!AUTO_PRINT_MODES.includes(value)) throw new Error("Unknown auto-print mode");
+  } else if (key === "idleLockMinutes") {
+    if (!IDLE_LOCK_OPTIONS.includes(Number(value))) throw new Error("Unknown idle lock timeout");
+    value = Number(value);
   } else if (key === "zoom") {
     if (!Number.isFinite(value) || value < 0.5 || value > 3) throw new Error("Invalid zoom");
-  } else if (!["keepAwake", "notifications", "kiosk", "autostart"].includes(key) ||
+  } else if (!["keepAwake", "notifications", "kiosk", "kioskTouchEscape", "trayEnabled", "autostart"].includes(key) ||
              typeof value !== "boolean" || (key === "autostart" && !autostartSupported())) {
     throw new Error("Invalid preference");
   }
@@ -285,9 +590,113 @@ async function savePreference(key, value) {
   if (key === "keepAwake") applyKeepAwake();
   if (key === "kiosk") win?.setKiosk(settings.kiosk);
   if (key === "zoom") win?.webContents.setZoomFactor(settings.zoom);
+  if (key === "theme") applyTheme();
+  if (key === "trayEnabled") syncTray();
+  pushPrefsToRenderer();
   pushHardwareConfigToWorker();
   buildMenu();
   return preferenceSnapshot();
+}
+
+async function restartAotWorker() {
+  if (!aotWorker) return { ok: false };
+  try {
+    aotWorker.close();
+    const [w] = win && !win.isDestroyed() ? win.getContentSize() : [1366];
+    await aotWorker.setViewport(w || 1366, currentTheme === "dark");
+    const tpeConfig = merchant.loadTpeConfig();
+    const initEv = {
+      tab: 0,
+      trainingTools: true,
+      tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
+      tpeConfig,
+      printerConfig: printerConfigSnapshot(),
+    };
+    const cached = await merchant.restoreCachedForInstantBoot();
+    if (cached) initEv.merchantBoot = cached.boot;
+    else {
+      const cp = merchant.loadTrainingCheckpoint();
+      if (cp) initEv.restore = cp;
+    }
+    await aotWorker.dispatch(initEv);
+    sendToast("Moteur AOT redémarré");
+    return { ok: true };
+  } catch (e) {
+    log.error("manual worker restart failed", e);
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+async function exportDiagnosticBundle(parent = win) {
+  const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+    title: "Exporter le pack de diagnostic",
+    defaultPath: `caisse-bzh-diagnostic-${new Date().toISOString().slice(0, 10)}.txt`,
+    filters: [{ name: "Texte", extensions: ["txt"] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  const printers = (await printersList().catch(() => [])).map((p) => `${p.name}${p.isDefault ? " (default)" : ""}`);
+  const approved = targets ? (await targets.load()).map((t) => `${t.host}:${t.port} (${portUse(t.port)})`) : [];
+  let recentLogs = "";
+  if (log.file && existsSync(log.file)) {
+    try {
+      const raw = await readFile(log.file, "utf8");
+      recentLogs = raw.split(/\r?\n/).slice(-80).join("\n");
+    } catch {}
+  }
+  const report = [
+    "=== caisse.bzh Diagnostic Bundle (sanitized, no tokens/PINs) ===",
+    "Date : " + new Date().toISOString(),
+    diagnostics(),
+    "",
+    "Imprimantes OS : " + (printers.length ? printers.join(", ") : "aucune"),
+    "Appareils LAN autorisés : " + (approved.length ? approved.join(", ") : "aucun"),
+    "",
+    "Configuration poste (sanitized) :",
+    JSON.stringify(exportableSettings(settings), null, 2),
+    "",
+    "Journaux récents (80 dernières lignes) :",
+    recentLogs || "(vide)",
+  ].join("\n");
+  await writeFile(filePath, report, "utf8");
+  return { ok: true, filePath };
+}
+
+async function exportTillConfig(parent = win) {
+  const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+    title: "Exporter la configuration du poste",
+    defaultPath: `caisse-bzh-poste-${new Date().toISOString().slice(0, 10)}.json`,
+    filters: [{ name: "Configuration JSON", extensions: ["json"] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  await writeFile(filePath, JSON.stringify(exportableSettings(settings), null, 2) + "\n", "utf8");
+  return { ok: true, filePath };
+}
+
+async function importTillConfig(parent = win) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(parent, {
+    title: "Importer une configuration de poste",
+    properties: ["openFile"],
+    filters: [{ name: "Configuration JSON", extensions: ["json"] }],
+  });
+  if (canceled || !filePaths?.[0]) return { canceled: true };
+  try {
+    const raw = await readFile(filePaths[0], "utf8");
+    const imported = importableSettings(raw);
+    await update(imported);
+    await applyAutostart();
+    applyKeepAwake();
+    win?.setKiosk(settings.kiosk);
+    win?.webContents.setZoomFactor(settings.zoom);
+    applyTheme();
+    syncCustomerDisplay();
+    syncTray();
+    pushPrefsToRenderer();
+    pushHardwareConfigToWorker();
+    buildMenu();
+    return { ok: true, snapshot: preferenceSnapshot() };
+  } catch (e) {
+    return { ok: false, error: e?.message || "Fichier de configuration invalide" };
+  }
 }
 
 function pushHardwareConfigToWorker() {
@@ -349,7 +758,10 @@ async function buildMenu() {
     {
       label: "Matériel",
       submenu: [
+        { label: "Réimprimer le dernier ticket", accelerator: "CmdOrCtrl+Shift+R", enabled: !!lastSealedReceipt, click: () => printSealedReceipt(lastSealedReceipt, { auto: false }) },
+        { label: "Ouvrir le tiroir-caisse", accelerator: "CmdOrCtrl+Shift+D", enabled: !!settings.cashDrawer?.enabled, click: () => openCashDrawer() },
         { label: "Imprimer un ticket de démonstration", accelerator: "CmdOrCtrl+Shift+P", click: () => printDemo() },
+        { type: "separator" },
         { label: "Imprimante des tickets", submenu: devices },
         { label: "Réglages d’impression…", accelerator: "CmdOrCtrl+Alt+P", click: () => openPreferences("printing") },
         { label: "Étiquettes de prix · Réglages et tests…", accelerator: "CmdOrCtrl+Alt+L", click: () => openPreferences("labels") },
@@ -374,8 +786,9 @@ async function buildMenu() {
         {
           label: "Thème",
           submenu: [
-            { label: "Clair (parchemin caisse.bzh)", type: "radio", checked: currentTheme === "light", click: () => { currentTheme = "light"; win?.webContents.send("aot:theme", "light"); buildMenu(); } },
-            { label: "Sombre", type: "radio", checked: currentTheme === "dark", click: () => { currentTheme = "dark"; win?.webContents.send("aot:theme", "dark"); buildMenu(); } },
+            { label: "Clair (parchemin caisse.bzh)", type: "radio", checked: settings.theme === "light", click: () => savePreference("theme", "light") },
+            { label: "Sombre", type: "radio", checked: settings.theme === "dark", click: () => savePreference("theme", "dark") },
+            { label: "Suivre le système", type: "radio", checked: settings.theme === "system", click: () => savePreference("theme", "system") },
           ],
         },
         { type: "separator" },
@@ -504,6 +917,10 @@ app.whenReady().then(async () => {
   settingsFile = path.join(app.getPath("userData"), "settings.json");
   log = createLogger(path.join(app.getPath("userData"), "logs"));
   settings = await loadSettings(settingsFile);
+  currentTheme = resolvedTheme();
+  nativeTheme.on("updated", () => {
+    if (settings.theme === "system") applyTheme();
+  });
   log.info("start pure-aot", app.getVersion(), process.platform, process.arch);
 
   aotPaths = resolveAotDir({
@@ -530,7 +947,7 @@ app.whenReady().then(async () => {
   targets = new TargetStore(path.join(app.getPath("userData"), "hw-targets.json"));
   journal = createJournal({ dir: path.join(app.getPath("userData"), "offline-journal"), safeStorage });
 
-  const approveTarget = async (host, port) => {
+  approveTarget = async (host, port) => {
     const r = await dialog.showMessageBox(win, {
       type: "question", buttons: ["Autoriser", "Refuser"], defaultId: 1, cancelId: 1, noLink: true,
       message: `Autoriser caisse.bzh à utiliser l'appareil ${host} (port ${port}) ?`,
@@ -580,6 +997,7 @@ app.whenReady().then(async () => {
         merchant.saveTrainingCheckpoint(frame.checkpoint);
       }
       if (win && !win.isDestroyed()) win.webContents.send("aot:frame", frame);
+      pushCustomerDisplay();
     },
     onError: (err) => {
       log.error("AOT worker error", err);
@@ -635,7 +1053,8 @@ app.whenReady().then(async () => {
   ipcMain.handle("aot:boot", async (event, vp) => {
     trustedRenderer(event);
     const meta = aotWorker.loadAssetMetadata();
-    await aotWorker.setViewport(vp?.width || 1366, !!vp?.dark);
+    currentTheme = resolvedTheme();
+    await aotWorker.setViewport(vp?.width || 1366, currentTheme === "dark");
     const tpeConfig = merchant.loadTpeConfig();
     const initEvent = {
       tab: 0,
@@ -665,7 +1084,13 @@ app.whenReady().then(async () => {
         }
       }).catch(() => {});
     }
-    return { frame, images: meta.images || {}, theme: currentTheme };
+    return {
+      frame,
+      images: meta.images || {},
+      theme: currentTheme,
+      prefs: rendererPrefsSnapshot(),
+      startTabAct: startPageTabAct(settings.startPage),
+    };
   });
 
   ipcMain.handle("aot:resize", async (event, vp) => {
@@ -795,9 +1220,30 @@ app.whenReady().then(async () => {
     pushHardwareConfigToWorker();
     return saved;
   });
+  ipcMain.handle("tpe:probe", async (event, { host, port }) => {
+    trustedRenderer(event);
+    return await probeTcpTarget(host, port || 8888);
+  });
   ipcMain.handle("tpe:simulate", async (event, { cents, outcome }) => {
     trustedRenderer(event);
     return await aotWorker.simulateConcert(Number(cents || 1250), Number(outcome || 0));
+  });
+  ipcMain.handle("hardware:reprint-last", async (event) => {
+    trustedRenderer(event);
+    return await printSealedReceipt(lastSealedReceipt, { auto: false });
+  });
+  ipcMain.handle("hardware:kick-drawer", async (event) => {
+    trustedRenderer(event);
+    return await openCashDrawer();
+  });
+  ipcMain.handle("desktop:set-theme", async (event, theme) => {
+    trustedRenderer(event);
+    if (!THEMES.includes(theme)) throw new Error("Unknown theme");
+    return await savePreference("theme", theme);
+  });
+  ipcMain.handle("desktop:exit-kiosk", async (event) => {
+    trustedRenderer(event);
+    return await savePreference("kiosk", false);
   });
   ipcMain.handle("desktop:open-preferences", (event, tab) => { trustedRenderer(event); openPreferences?.(tab); });
 
@@ -830,13 +1276,53 @@ app.whenReady().then(async () => {
 
   applyKeepAwake();
   applyAutostart();
+  syncCustomerDisplay();
+  syncTray();
   openPreferences = registerPreferences(win, {
-    snapshot: preferenceSnapshot, save: savePreference, printers: printersList,
+    snapshot: preferenceSnapshot,
+    save: savePreference,
+    printers: printersList,
     navigate: (name) => {
       if (name === "tpe") openHostModal("tpe");
       else if (name === "peripheriques") openPreferences("printing");
+      else if (name === "labels") {
+        focusTill();
+        sendToast("Ouvrez Catalogue ou Stock dans la caisse pour préparer vos étiquettes");
+      } else if (name === "labelHardware") openPreferences("labels");
     },
     print: printDemo,
+    reprintLast: () => printSealedReceipt(lastSealedReceipt, { auto: false }),
+    probeNetworkPrinter: () => probeTcpTarget(settings.networkPrinter?.host, settings.networkPrinter?.port || 9100),
+    kickDrawer: () => openCashDrawer(),
+    listTargets: async () => {
+      const list = await targets.load();
+      return list.map((t) => ({ ...t, use: portUse(t.port) }));
+    },
+    forgetTarget: (id) => targets.forget(id),
+    systemStatus: () => {
+      const m = merchant?.statusSummary() || {};
+      const upd = controller?.snapshot() || {};
+      return {
+        version: app.getVersion(),
+        electron: process.versions.electron,
+        workerRunning: !!aotWorker?.started,
+        workerBin: aotPaths ? path.basename(aotPaths.workerBin) : "",
+        shopActive: !!m.active,
+        shopName: m.shopName || "",
+        shopId: m.shopId || "",
+        offline: !!m.offline,
+        pendingCount: (m.pendingQueue || 0) + (m.offlineSales?.pending?.length || 0),
+        heldCount: m.offlineSales?.held?.length || 0,
+        updatePhase: upd.phase || "disabled",
+        updateVersion: upd.version || "",
+        hasLastReceipt: !!lastSealedReceipt,
+      };
+    },
+    checkUpdates: () => checkFromMenu?.(),
+    restartWorker: () => restartAotWorker(),
+    exportDiagnostics: (parent) => exportDiagnosticBundle(parent),
+    exportConfig: (parent) => exportTillConfig(parent),
+    importConfig: (parent) => importTillConfig(parent),
   });
   await buildMenu();
   controller.start();
@@ -862,11 +1348,29 @@ app.whenReady().then(async () => {
     if (!nightlyInstallDue(new Date(), powerMonitor.getSystemIdleTime())) return;
     controller.install({ silent: true });
   }, 10 * 60_000).unref?.();
+
+  // Operator PIN auto-lock after configured inactivity
+  setInterval(() => {
+    const mins = Number(settings.idleLockMinutes || 0);
+    if (!mins || !merchant?.active() || !win || win.isDestroyed()) {
+      idleLockTriggered = false;
+      return;
+    }
+    const idleSec = powerMonitor.getSystemIdleTime();
+    if (idleSec < 5) {
+      idleLockTriggered = false;
+    } else if (!idleLockTriggered && idleSec >= mins * 60) {
+      idleLockTriggered = true;
+      openHostModal("pin");
+    }
+  }, 15_000).unref?.();
 });
 
 app.on("before-quit", () => {
   remoteSupport?.stop(true);
   aotWorker?.close();
+  if (customerWin && !customerWin.isDestroyed()) customerWin.destroy();
+  if (tray) { tray.destroy(); tray = null; }
 });
 process.on("uncaughtException", (e) => log.error("uncaught", e));
 app.on("window-all-closed", () => app.quit());

@@ -89,3 +89,22 @@ kbd{font:600 12px system-ui;color:#284861;background:#f6f8fb;border:1px solid #d
 #labels .switch{margin-top:7px;padding-top:7px}
 #labels h2{margin-top:10px}
 #labels .label-sample h2{margin-top:0}
+input.text-input{appearance:auto;width:100%;height:36px;border-radius:8px;border:1px solid #cdd7e0;background:white;padding:6px 10px;font:inherit;font-weight:500;cursor:text}
+input.text-input:before{display:none}
+input.range-input{appearance:auto;width:170px;height:20px;background:transparent;padding:0;border-radius:0}
+input.range-input:before{display:none}
+.compact-select{width:auto!important;min-width:190px}
+.device .switch.no-top{margin-top:0;border-top:0;padding-top:10px}
+.field-actions{display:flex;align-items:flex-end;gap:8px;padding-bottom:1px}
+.field-actions button{flex:1;padding:8px 10px;font-size:13px}
+.scanner-test{margin-top:12px;border-top:1px solid #e8edf2;padding-top:10px}
+.scanner-test label{padding:0 0 6px;font-size:13px}
+.target-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #e8edf2;font-size:13px}
+.target-row:first-child{border-top:0}
+.target-row button{padding:5px 10px;font-size:12px;color:#a44124}
+.sys-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;padding:12px 0;font-size:13px}
+.sys-kv{display:flex;flex-direction:column;gap:2px}
+.sys-kv b{font-size:12px;color:#516981;font-weight:600}
+.sys-kv span{font-weight:600;color:#102a43}
+.btn-row{display:flex;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid #e8edf2}
+.inline-help{padding:12px 0 8px;margin:0}

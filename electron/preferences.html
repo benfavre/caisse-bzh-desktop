@@ -16,6 +16,7 @@
       <button data-section="labels"><svg viewBox="0 0 24 24"><path d="M3 3h9l10 10-9 9L3 12Z"/><circle cx="8" cy="8" r="1.5"/></svg>Étiquettes de prix</button>
       <button data-section="devices"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M8 6h8v4H8zM9 14h.1M12 14h.1M15 14h.1M9 17h.1M12 17h.1M15 17h.1"/></svg>Périphériques</button>
       <button data-section="shortcuts"><svg viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>Raccourcis</button>
+      <button data-section="system"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>Système</button>
     </nav>
     <small id="version"></small>
   </aside>
@@ -23,38 +24,113 @@
     <article id="general">
       <h1>Mon poste</h1>
       <p>Ces réglages s’appliquent uniquement à cet ordinateur.</p>
-      <h2>Démarrage</h2>
+      <h2>Démarrage et apparence</h2>
       <section>
-        <label>Page d’ouverture
-          <select id="startPage"><option value="caisse">Caisse</option><option value="cuisine">Cuisine</option><option value="tableau">Tableau de bord</option><option value="controle">Contrôle des billets</option></select>
+        <label>Écran d’ouverture
+          <select id="startPage">
+            <option value="caisse">Caisse</option>
+            <option value="ventes">Ventes / Historique</option>
+            <option value="catalogue">Catalogue</option>
+            <option value="clients">Clients</option>
+            <option value="stats">Statistiques</option>
+          </select>
+        </label>
+        <label>Thème de l’interface
+          <select id="theme">
+            <option value="light">Clair (parchemin caisse.bzh)</option>
+            <option value="dark">Sombre</option>
+            <option value="system">Suivre le système</option>
+          </select>
         </label>
         <label><span>Lancer à l’ouverture de session<small id="startupHint"></small></span><input id="autostart" type="checkbox" role="switch"></label>
+        <label><span>Icône dans la zone de notification<small>Accès rapide pour réafficher la caisse, réimprimer ou synchroniser.</small></span><input id="trayEnabled" type="checkbox" role="switch"></label>
       </section>
       <h2>Pendant le service</h2>
       <section>
         <label><span>Garder l’écran allumé<small>Empêche la mise en veille de l’écran.</small></span><input id="keepAwake" type="checkbox" role="switch"></label>
         <label><span>Notifications de bureau<small>Connexion, stockage et synchronisation des ventes.</small></span><input id="notifications" type="checkbox" role="switch"></label>
         <label><span>Mode kiosque<small>Pour quitter le plein écran, utilisez <b id="kioskKey">Ctrl + Maj + K</b>.</small></span><input id="kiosk" type="checkbox" role="switch"></label>
+        <label><span>Bouton tactile de sortie en mode kiosque<small>Affiche un discret bouton en coin sur les écrans tactiles sans clavier.</small></span><input id="kioskTouchEscape" type="checkbox" role="switch"></label>
+        <label>Verrouillage opérateur (PIN) après inactivité
+          <select id="idleLockMinutes">
+            <option value="0">Désactivé</option>
+            <option value="2">2 minutes</option>
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+          </select>
+        </label>
         <div class="row">Zoom de la caisse
           <div class="stepper"><button id="minus" aria-label="Réduire le zoom">−</button><button id="zoom" title="Rétablir 100 %"></button><button id="plus" aria-label="Agrandir le zoom">+</button></div>
         </div>
       </section>
+      <h2>Confort caisse et écran client</h2>
+      <section>
+        <label><span>Retours sonores (scan et encaissement)<small>Bip discret lors d’un scan code-barres, d’une erreur ou d’une vente validée.</small></span><input id="audioEnabled" type="checkbox" role="switch"></label>
+        <div class="row"><span>Volume sonore<small id="audioVolumeLabel">35 %</small></span>
+          <input id="audioVolume" class="range-input" type="range" min="0" max="100" step="5" value="35">
+        </div>
+        <label><span>Afficheur client (2e écran)<small id="displayHint">Affiche le panier et le total TTC sur un second écran orienté client.</small></span><input id="customerDisplayEnabled" type="checkbox" role="switch"></label>
+        <label id="displaySelectRow">Écran destiné au client
+          <select id="customerDisplayIndex"></select>
+        </label>
+      </section>
     </article>
+
     <article id="printing" hidden>
-      <h1>Impression</h1>
+      <h1>Impression et tiroir-caisse</h1>
       <p>Les réglages des tickets et rapports sont mémorisés pour chaque imprimante.</p>
       <div class="print-layout">
         <div>
           <section class="device">
-            <label for="printer">Imprimante du poste</label>
+            <label for="printer">Imprimante système (USB / pilote OS)</label>
             <div class="picker">
               <select id="printer"></select>
               <button id="refresh" title="Actualiser les imprimantes" aria-label="Actualiser les imprimantes"><svg viewBox="0 0 24 24"><path d="M20 6v5h-5M20 11a8 8 0 1 0-2 7"/></svg></button>
             </div>
             <small id="printerHint" role="status"></small>
             <label class="switch">Confirmer avant d’imprimer<input id="confirm" type="checkbox" role="switch"></label>
+            <label class="switch">Impression après encaissement
+              <select id="receiptAutoPrint" class="compact-select">
+                <option value="auto">Automatique</option>
+                <option value="ask">Toujours confirmer</option>
+                <option value="manual">Sur demande (éco-ticket)</option>
+              </select>
+            </label>
           </section>
-          <h2>Papier et rendu</h2>
+
+          <h2>Imprimante réseau directe (ESC/POS TCP 9100)</h2>
+          <section class="device">
+            <label class="switch no-top"><span>Imprimer directement en TCP/IP<small>Prioritaire sur le pilote OS pour Epson TM / Star LAN.</small></span><input id="netPrinterEnabled" type="checkbox" role="switch"></label>
+            <div class="fields">
+              <label>Adresse IPv4 locale<input id="netPrinterHost" class="text-input" type="text" placeholder="192.168.1.100"></label>
+              <label>Port TCP<input id="netPrinterPort" class="text-input" type="number" min="1024" max="65535" value="9100"></label>
+              <label>Largeur du rouleau
+                <select id="netPrinterWidth"><option value="80">80 mm</option><option value="58">58 mm</option></select>
+              </label>
+              <div class="field-actions">
+                <button id="saveNetPrinter" type="button">Enregistrer</button>
+                <button id="probeNetPrinter" type="button">Tester TCP</button>
+              </div>
+            </div>
+            <small id="netPrinterHint" role="status"></small>
+          </section>
+
+          <h2>Tiroir-caisse (impulsion ESC/POS)</h2>
+          <section class="device">
+            <label class="switch no-top"><span>Activer le tiroir-caisse<small>Connecté en RJ11 sur l’imprimante thermique (réseau ou USB brute).</small></span><input id="drawerEnabled" type="checkbox" role="switch"></label>
+            <label class="switch"><span>Ouvrir automatiquement sur paiement espèces<small>Déclenche l’impulsion dès qu’un règlement en espèces est validé.</small></span><input id="drawerAutoCash" type="checkbox" role="switch"></label>
+            <div class="fields">
+              <label>Connecteur (Pin RJ11)
+                <select id="drawerPin"><option value="0">Pin 2 (standard)</option><option value="1">Pin 5 (secondaire)</option></select>
+              </label>
+              <div class="field-actions">
+                <button id="kickDrawerBtn" type="button">Ouvrir le tiroir</button>
+              </div>
+            </div>
+          </section>
+
+          <h2>Papier et rendu (pilote OS)</h2>
           <section class="device options">
             <div class="fields">
               <label>Format du papier<select id="paper">
@@ -80,10 +156,12 @@
           </div>
           <small>1 exemplaire · Aucune vente</small>
           <button id="test">Imprimer le test</button>
+          <button id="reprintLast">Réimprimer le dernier ticket</button>
           <button id="pdf" title="Format de démonstration, sans les marges du pilote">Enregistrer en PDF…</button>
         </section>
       </div>
     </article>
+
     <article id="labels" hidden>
       <h1>Étiquettes de prix</h1>
       <p>Cette imprimante est indépendante de celle des tickets de caisse.</p>
@@ -127,25 +205,87 @@
         </section>
       </div>
     </article>
+
     <article id="devices" hidden>
       <h1>Périphériques</h1>
-      <p>Choisissez le mode de connexion de vos appareils.</p>
+      <p>Configurez votre lecteur code-barres, vos imprimantes et vos appareils réseau locaux.</p>
       <h2>Sur cet ordinateur</h2>
       <section>
+        <button class="link" id="toPrinting"><span>Impression et tiroir-caisse<small>Pilote OS, imprimante réseau TCP 9100 et impulsion tiroir.</small></span><span aria-hidden="true">→</span></button>
         <button class="link" id="toLabels"><span>Étiquettes de prix<small>Imprimante dédiée, rouleaux, planches A4 et essais.</small></span><span aria-hidden="true">→</span></button>
-        <button class="link" id="toPrinting"><span>Impression avec le pilote<small>Imprimante, papier, marges et ticket de démonstration.</small></span><span aria-hidden="true">→</span></button>
+        <button class="link" data-device="tpe"><span>Terminal de paiement (Concert LAN)<small>Adresse IP, port 8888, test de liaison et simulation.</small></span><span aria-hidden="true">→</span></button>
       </section>
-      <h2>Réglages du magasin</h2>
-      <section>
-        <button class="link" data-device="peripheriques"><span>Imprimantes et ESC/POS<small>Star TSP100 USB et impression directe, sans les réglages du pilote.</small></span><span aria-hidden="true">→</span></button>
-        <button class="link" data-device="tpe"><span>Terminal de paiement<small>Caisse-AP et vérification de la connexion sans montant.</small></span><span aria-hidden="true">→</span></button>
+
+      <h2>Lecteur code-barres (douchette USB / Bluetooth)</h2>
+      <section class="device">
+        <label class="switch no-top"><span>Capture automatique hors champ de saisie<small>Détecte les scans rapides même sans cliquer dans la barre de recherche.</small></span><input id="scannerEnabled" type="checkbox" role="switch"></label>
+        <label class="switch"><span>Normalisation AZERTY / Verr. Maj.<small>Corrige automatiquement les codes scannés en &amp;é"'(-è_çà vers 1234567890.</small></span><input id="scannerAzerty" type="checkbox" role="switch"></label>
+        <div class="fields">
+          <label>Sensibilité (délai max entre touches)
+            <select id="scannerInterval">
+              <option value="60">60 ms (USB rapide)</option>
+              <option value="90">90 ms (standard)</option>
+              <option value="140">140 ms (Bluetooth)</option>
+              <option value="200">200 ms (Bluetooth lent)</option>
+            </select>
+          </label>
+          <label>Longueur minimale d’un code
+            <select id="scannerMinLen">
+              <option value="3">3 caractères</option>
+              <option value="4">4 caractères</option>
+              <option value="6">6 caractères</option>
+              <option value="8">8 caractères (EAN-8 / EAN-13)</option>
+            </select>
+          </label>
+        </div>
+        <div class="scanner-test">
+          <label for="scannerTestInput">Tester mon lecteur code-barres</label>
+          <input id="scannerTestInput" class="text-input" type="text" placeholder="Cliquez ici puis scannez un article…">
+          <small id="scannerTestResult">Aucun scan testé pour le moment.</small>
+        </div>
+      </section>
+
+      <h2>Appareils réseau autorisés (LAN)</h2>
+      <section class="device" id="targetsBox">
+        <div id="targetsList"></div>
       </section>
     </article>
+
     <article id="shortcuts" hidden>
       <h1>Raccourcis clavier</h1>
       <p>Accédez aux commandes de la caisse depuis la fenêtre principale.</p>
       <div id="keys"></div>
     </article>
+
+    <article id="system" hidden>
+      <h1>Système et sauvegarde</h1>
+      <p>État du moteur natif PRISM AOT, mises à jour, diagnostics et clonage de configuration.</p>
+      <h2>État en direct</h2>
+      <section class="device">
+        <div id="sysSummary" class="sys-grid">Chargement…</div>
+        <div class="btn-row">
+          <button id="sysRefresh" type="button">Actualiser</button>
+          <button id="sysUpdate" type="button">Rechercher une mise à jour</button>
+          <button id="sysRestartWorker" type="button">Redémarrer le moteur AOT</button>
+        </div>
+      </section>
+      <h2>Diagnostics et support</h2>
+      <section class="device">
+        <p class="inline-help">Exporte un rapport texte anonymisé (version, matériel, imprimantes, journaux récents : aucun jeton ni code PIN).</p>
+        <div class="btn-row">
+          <button id="sysExportDiag" type="button">Exporter un pack de diagnostic…</button>
+        </div>
+      </section>
+      <h2>Cloner ce poste (multi-caisses)</h2>
+      <section class="device">
+        <p class="inline-help">Exportez ou importez les réglages du poste (imprimantes, tiroir, douchette, zoom, thème, kiosque) sans aucun identifiant de boutique.</p>
+        <div class="btn-row">
+          <button id="sysExportCfg" type="button">Exporter la configuration (.json)…</button>
+          <button id="sysImportCfg" type="button">Importer une configuration (.json)…</button>
+        </div>
+      </section>
+    </article>
+
     <footer><span id="status" role="status"></span><button id="done">Terminé</button></footer>
   </main>
 </body>
