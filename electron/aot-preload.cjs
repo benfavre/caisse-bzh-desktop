@@ -23,7 +23,12 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
   merchantRefresh: () => ipcRenderer.invoke("merchant:refresh"),
   tpeGet: () => ipcRenderer.invoke("tpe:get"),
   tpeSave: (cfg) => ipcRenderer.invoke("tpe:save", cfg),
+  tpeProbe: (host, port) => ipcRenderer.invoke("tpe:probe", { host, port }),
   tpeSimulate: (cents, outcome) => ipcRenderer.invoke("tpe:simulate", { cents, outcome }),
+  reprintLast: () => ipcRenderer.invoke("hardware:reprint-last"),
+  kickDrawer: () => ipcRenderer.invoke("hardware:kick-drawer"),
+  setTheme: (theme) => ipcRenderer.invoke("desktop:set-theme", theme),
+  exitKiosk: () => ipcRenderer.invoke("desktop:exit-kiosk"),
   openPreferences: (tab) => ipcRenderer.invoke("desktop:open-preferences", tab),
   remoteSupportStart: (allowControl) => ipcRenderer.invoke("rs:start", !!allowControl),
   remoteSupportStop: () => ipcRenderer.invoke("rs:stop"),
@@ -45,6 +50,11 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
     const fn = (_e, theme) => cb(theme);
     ipcRenderer.on("aot:theme", fn);
     return () => ipcRenderer.removeListener("aot:theme", fn);
+  },
+  onPrefs: (cb) => {
+    const fn = (_e, prefs) => cb(prefs);
+    ipcRenderer.on("aot:prefs", fn);
+    return () => ipcRenderer.removeListener("aot:prefs", fn);
   },
   onModal: (cb) => {
     const fn = (_e, modal) => cb(modal);

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+  <title>Afficheur client · caisse.bzh</title>
+  <style>
+    *{box-sizing:border-box}
+    html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#fbf7ee;color:#102a43;overflow:hidden}
+    body.dark{background:#0f171c;color:#eef3f5}
+    .shell{height:100%;display:grid;grid-template-rows:auto 1fr auto;padding:28px 36px;gap:20px}
+    header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid rgba(16,42,67,.12);padding-bottom:14px}
+    body.dark header{border-color:rgba(255,255,255,.12)}
+    .shop{font-size:30px;font-weight:800;letter-spacing:-.5px}
+    .brand{font-size:15px;font-weight:700;color:#09654f;background:#e4f3ee;padding:6px 14px;border-radius:999px}
+    body.dark .brand{background:#12382f;color:#8ee6cc}
+    .idle,.thanks{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;height:100%}
+    .idle h1,.thanks h1{margin:0;font-size:48px;letter-spacing:-1px}
+    .idle p,.thanks p{margin:0;font-size:22px;opacity:.75}
+    .thanks .change{margin-top:8px;font-size:34px;font-weight:800;color:#09654f;background:#e4f3ee;padding:12px 26px;border-radius:16px}
+    body.dark .thanks .change{background:#12382f;color:#8ee6cc}
+    .lines{overflow:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px}
+    .line{display:grid;grid-template-columns:64px 1fr auto;align-items:center;gap:14px;padding:14px 18px;border-radius:14px;background:#fff;border:1px solid rgba(16,42,67,.09);font-size:22px}
+    body.dark .line{background:#18232b;border-color:rgba(255,255,255,.08)}
+    .qty{font-weight:800;color:#09654f;text-align:center;background:#eef6f3;padding:4px 10px;border-radius:10px}
+    body.dark .qty{background:#12382f;color:#8ee6cc}
+    .price{font-weight:700;font-variant-numeric:tabular-nums}
+    footer{display:flex;align-items:baseline;justify-content:space-between;background:#102a43;color:#fff;padding:22px 30px;border-radius:20px}
+    footer .lbl{font-size:24px;opacity:.85;font-weight:600}
+    footer .total{font-size:56px;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums;color:#ffca30}
+    .hidden{display:none!important}
+  </style>
+  <script defer src="customer-display.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="shop" id="shop">caisse.bzh</div>
+      <div class="brand">Bienvenue</div>
+    </header>
+    <main>
+      <div class="idle" id="idle">
+        <h1 id="idleTitle">Bienvenue</h1>
+        <p>Votre ticket s’affichera ici lors du passage en caisse.</p>
+      </div>
+      <div class="thanks hidden" id="thanks">
+        <h1>Merci de votre visite !</h1>
+        <p id="thanksTotal"></p>
+        <div class="change hidden" id="thanksChange"></div>
+      </div>
+      <div class="lines hidden" id="lines"></div>
+    </main>
+    <footer id="footer" class="hidden">
+      <div class="lbl">Total TTC</div>
+      <div class="total" id="total">0,00 €</div>
+    </footer>
+  </div>
+</body>
+</html>
