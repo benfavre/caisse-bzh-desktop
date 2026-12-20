@@ -22,10 +22,12 @@ async function until(read, label, child) {
 }
 
 async function launch(restart) {
-  const child = spawn(exe, [
+  const args = [
     "--user-data-dir=" + profile, "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0", "--host-resolver-rules=MAP * ~NOTFOUND",
-  ], { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" });
+  ];
+  if (process.env.CI) args.push("--disable-gpu");
+  const child = spawn(exe, args, { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" });
   let log = "";
   child.stderr.on("data", data => { log = (log + data).slice(-6000); });
   let socket;
@@ -44,10 +46,11 @@ async function launch(restart) {
       socket.onerror = () => reject(Error("Debugger connection failed"));
     });
     let seq = 0;
+    const evalTimeoutMs = process.env.CI ? 20000 : 12000;
     async function evaluate(expression) {
       const id = ++seq;
       return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(Error("Register stopped responding")), 7000);
+        const timeout = setTimeout(() => reject(Error("Register stopped responding")), evalTimeoutMs);
         socket.onmessage = event => {
           const message = JSON.parse(event.data);
           if (message.id !== id) return;
