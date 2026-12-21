@@ -794,6 +794,7 @@
     }
   }
 
+  let prismOpener = null;
   function closeActivePrismDialog() {
     const backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
     if (!backdrop) return false;
@@ -804,6 +805,21 @@
     }
     api.back();
     return true;
+  }
+
+  // Keep the actual tender amounts and the worker's confirmation action.
+  // "Encaissé" is misleading while the ticket is still waiting for validation.
+  function showPendingPayment(main) {
+    const pad = main.querySelector('[data-act="settle"]:enabled')?.closest(".paypad");
+    if (!pad) return;
+    const label = pad.querySelector(".pay-due .k");
+    if (label?.textContent.trim().toLowerCase() === "encaissé") {
+      label.textContent = "Règlement saisi · à valider";
+      const summary = pad.querySelector(".pay-due .rem");
+      if (summary && !summary.childElementCount) {
+        summary.textContent = summary.textContent.replace("· payé ", "· saisi ");
+      }
+    }
   }
 
   function mountFrame(model) {
@@ -819,6 +835,7 @@
         let backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
         const newlyOpened = !backdrop;
         if (!backdrop) {
+          prismOpener = document.activeElement;
           backdrop = document.createElement("div");
           backdrop.className = "prism-dialog-backdrop";
           backdrop.addEventListener("click", (ev) => {
@@ -830,13 +847,21 @@
         const existingSurface = backdrop.firstElementChild;
         const surface = patchDom(existingSurface, prevDialogTuple, tree, false);
         surface.classList.add("prism-dialog-surface");
+        surface.setAttribute("role", "dialog");
+        surface.setAttribute("aria-modal", "true");
+        const title = surface.querySelector(".sheet-h .t, h2");
+        if (title) {
+          if (!title.id) title.id = "prism-dialog-title";
+          surface.setAttribute("aria-labelledby", title.id);
+        } else surface.removeAttribute("aria-labelledby");
         if (!existingSurface) backdrop.appendChild(surface);
         else if (surface !== existingSurface) backdrop.replaceChild(surface, existingSurface);
         prevDialogTuple = tree;
 
-        if (newlyOpened) {
+        if (newlyOpened || surface !== existingSurface) {
           const firstInput = surface.querySelector("input:not([disabled]), textarea:not([disabled])");
-          if (firstInput) firstInput.focus({ preventScroll: true });
+          surface.tabIndex = -1;
+          (firstInput || surface).focus({ preventScroll: true });
         }
       } else {
         const backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
@@ -849,6 +874,11 @@
         const patchedMain = patchDom(existingMain, prevMainTuple, tree, false);
         if (!existingMain) appEl.appendChild(patchedMain);
         else if (patchedMain !== existingMain) appEl.replaceChild(patchedMain, existingMain);
+        showPendingPayment(patchedMain);
+        if (backdrop) {
+          prismOpener?.focus({ preventScroll: true });
+          prismOpener = null;
+        }
         prevMainTuple = tree;
       }
     } finally {
@@ -948,14 +978,30 @@
 
   // ── Host Modals (Merchant Sign-In [Password / SMS / QR], Shops, PIN, TPE, Remote Support) ──
   let devicePollTimer = null;
+  let modalOpener = null;
   function closeModal() {
     clearInterval(devicePollTimer);
     devicePollTimer = null;
     modalEl.classList.add("hidden");
     modalEl.dataset.sensitive = "0";
     modalEl.replaceChildren();
+    appEl.inert = false;
+    modalOpener?.focus({ preventScroll: true });
+    modalOpener = null;
     updatePrivacyMask();
   }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Tab" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const dialog = modalEl.classList.contains("hidden") ? appEl.querySelector(".prism-dialog-surface") : modalEl;
+    if (!dialog) return;
+    const fields = [...dialog.querySelectorAll("button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], [tabindex]")]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+    const at = fields.indexOf(document.activeElement);
+    if (at < 0 || (ev.shiftKey ? at === 0 : at === fields.length - 1)) {
+      ev.preventDefault();
+      fields.at(ev.shiftKey ? -1 : 0)?.focus();
+    }
+  });
   modalEl.addEventListener("click", (ev) => {
     if (ev.target === modalEl) closeModal();
   });
@@ -963,11 +1009,20 @@
   function showModal(html, { sensitive = false, onMount } = {}) {
     clearInterval(devicePollTimer);
     devicePollTimer = null;
+    if (modalEl.classList.contains("hidden")) modalOpener = document.activeElement;
+    appEl.inert = true;
     modalEl.dataset.sensitive = sensitive ? "1" : "0";
     modalEl.innerHTML = `<div class="host-card">${html}</div>`;
     modalEl.classList.remove("hidden");
+    const card = modalEl.querySelector(".host-card");
+    card.querySelector("h2").id = "host-title";
+    modalEl.setAttribute("aria-labelledby", "host-title");
     updatePrivacyMask();
-    onMount?.(modalEl.querySelector(".host-card"));
+    onMount?.(card);
+    if (card.isConnected && !card.contains(document.activeElement)) {
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+    }
   }
 
   const statusButton = document.getElementById("register-status") || document.createElement("button");
