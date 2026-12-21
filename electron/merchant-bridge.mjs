@@ -1,6 +1,7 @@
 import { OfflineSales } from "./offline-sales.mjs";
 import { matchesReceipt } from "./receipt.mjs";
 import { RegisterOutbox } from "./register-outbox.mjs";
+import { todaySections, readSection } from "./today.mjs";
 // merchant-bridge.mjs — Desktop Merchant Session, live caisse.bzh API client,
 // encrypted vault (Electron safeStorage), SWR GET cache, offline queue,
 // Concert V3 TPE bridge (via hardware.mjs), and ESC/POS receipt printing.
@@ -84,6 +85,7 @@ function registerIdle(state) {
 export class MerchantBridge {
   constructor({ dataDir, safeStorage, journal, offline = () => false, fetchImpl, onHostAction, onExportFile, onPrintReceipt, onConcertCharge, onStatusChange, onToast, log }) {
     this.dataDir = dataDir;
+    this.isOffline = offline;
     this.safeStorage = safeStorage;
     this.fetch = fetchImpl || globalThis.fetch.bind(globalThis);
     this.onHostAction = onHostAction;
@@ -317,6 +319,7 @@ export class MerchantBridge {
     return {
       active: true,
       shopId: this.session.shop,
+      ...this.todayStatus(),
       registerIdle: this.session.registerIdle === true,
       shopName: this.session.summary?.shop?.name || "",
       shops: this.session.summary?.shops || [],
@@ -352,7 +355,7 @@ export class MerchantBridge {
     };
   }
 
-  async #send(state, reqPath, { method = "GET", headers = {}, body = null } = {}) {
+  async #send(state, reqPath, { method = "GET", headers = {}, body = null, summaryOnly = false } = {}) {
     const h = {
       "User-Agent": "caisse-bzh-desktop/2.0 (PRISM-AOT)",
       "Origin": CAISSE_ORIGIN,
@@ -376,8 +379,9 @@ export class MerchantBridge {
         headers: h,
         body: hops === 0 ? body : undefined,
         redirect: "manual",
-        signal: AbortSignal.timeout(["/api/offline/lease", "/api/offline/rules"].includes(reqPath) ? 5_000 : 35_000),
+        signal: AbortSignal.timeout(summaryOnly ? 8_000 : ["/api/offline/lease", "/api/offline/rules"].includes(reqPath) ? 5_000 : 35_000),
       });
+      if (summaryOnly && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of parseSetCookies(res)) {
         const pair = sc.split(";")[0]?.trim() || "";
@@ -440,6 +444,9 @@ export class MerchantBridge {
     }
     state.shop = selected;
     state.registerIdle = registerIdle(bootState);
+    state.training = !!bootState.training;
+    state.today = todaySections(boot);
+    state.todayScope = randomBytes(12).toString("hex");
     state.webOrders = boot.ext?.tillopt?.web?.href === "/app/web-commandes";
     state.allowed = new Set((boot.shops || []).map((x) => x.id).filter((id) => SHOP_RE.test(id)));
     state.allowed.add(selected);
@@ -765,6 +772,30 @@ export class MerchantBridge {
     return state;
   }
 
+  todayStatus() {
+    const s = this.session;
+    if (!s?.ready || s.training || !s.today?.length || !s.todayScope) return {};
+    return { todayScope: s.todayScope };
+  }
+
+  async readToday(scope) {
+    const session = this.session;
+    if (!scope || scope !== this.todayStatus().todayScope) return { changed: true };
+    if (this.isOffline()) return { offline: true };
+    // Independent GETs bypass the register's offline queue and disk cache.
+    const rows = await Promise.all(session.today.map(section => readSection(section, session.shop,
+      path => this.#send({ ...session }, path, {
+        summaryOnly: true, headers: { Accept: "application/json", "Cache-Control": "no-store" },
+      }))));
+    if (session !== this.session || scope !== this.todayStatus().todayScope) return { changed: true };
+    return this.isOffline() ? { offline: true } : { rows: rows.filter(Boolean) };
+  }
+
+  todayModule(scope, key) {
+    if (!scope || scope !== this.todayStatus().todayScope || this.isOffline()) return null;
+    return this.session.today.find(([id]) => key === id)?.[2] || null;
+  }
+
   async readWebOrders() {
     const session = this.session;
     if (!session?.ready || !session.shop) return null;
@@ -881,6 +912,7 @@ export class MerchantBridge {
       const session = this.session;
       session.registerIdle = false;
       const reply = await this.outbox.submit(payload, req.offlineTicket);
+      if (reply.j.ok && typeof reply.j.training === "boolean") session.training = reply.j.training;
       session.registerIdle = !!reply.j.ok && !reply.j.offline && !reply.j.offlineQueued && registerIdle(reply.j);
       if (reply.j.offlineReason) this.onToast?.(reply.j.offlineReason);
       if (reply.j.offline) this.onToast?.("Vente enregistrée hors ligne · " + reply.j.sale.provisional.no);

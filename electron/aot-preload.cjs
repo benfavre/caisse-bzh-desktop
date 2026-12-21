@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
   back: () => ipcRenderer.invoke("aot:back"),
   merchantReviewed: id => ipcRenderer.invoke("merchant:reviewed", id),
   merchantStatus: () => ipcRenderer.invoke("merchant:status"),
+  merchantToday: scope => ipcRenderer.invoke("merchant:today", scope),
+  openTodayModule: (scope, key) => ipcRenderer.invoke("merchant:today-open", scope, key),
   merchantLogin: (email, password) => ipcRenderer.invoke("merchant:login", { email, password }),
   merchantOtpRequest: (phone) => ipcRenderer.invoke("merchant:otp-request", String(phone || "")),
   merchantOtpVerify: (challengeId, code) => ipcRenderer.invoke("merchant:otp-verify", { challengeId, code }),

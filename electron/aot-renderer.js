@@ -831,6 +831,7 @@
     try {
       const tree = model.tree;
       const isDialog = !!(tree[1] && "data-dialog" in tree[1]);
+      if (todayButton) todayButton.disabled = isDialog;
       if (isDialog) {
         let backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
         const newlyOpened = !backdrop;
@@ -875,6 +876,7 @@
         if (!existingMain) appEl.appendChild(patchedMain);
         else if (patchedMain !== existingMain) appEl.replaceChild(patchedMain, existingMain);
         showPendingPayment(patchedMain);
+        if (todayButton) todayButton.disabled = !!patchedMain.querySelector(".paypad");
         if (backdrop) {
           prismOpener?.focus({ preventScroll: true });
           prismOpener = null;
@@ -986,6 +988,7 @@
     modalEl.dataset.sensitive = "0";
     modalEl.replaceChildren();
     appEl.inert = false;
+    if (registerBar) registerBar.inert = false;
     modalOpener?.focus({ preventScroll: true });
     modalOpener = null;
     updatePrivacyMask();
@@ -1011,6 +1014,7 @@
     devicePollTimer = null;
     if (modalEl.classList.contains("hidden")) modalOpener = document.activeElement;
     appEl.inert = true;
+    if (registerBar) registerBar.inert = true;
     modalEl.dataset.sensitive = sensitive ? "1" : "0";
     modalEl.innerHTML = `<div class="host-card">${html}</div>`;
     modalEl.classList.remove("hidden");
@@ -1025,6 +1029,76 @@
     }
   }
 
+  const registerBar = document.getElementById("register-bar");
+  const todayButton = document.getElementById("today-open");
+  let todayScope = "";
+  if (todayButton) todayButton.onclick = () => openToday(todayScope);
+
+  function openToday(scope) {
+    if (!scope || scope !== todayScope || todayButton.disabled) return;
+    showModal(`
+      <h2>À faire aujourd’hui</h2>
+      <p class="sub" id="today-time">Lecture des tâches en cours…</p>
+      <div class="today-list" aria-live="polite"></div>
+      <div class="host-actions">
+        <button type="button" class="host-btn host-btn-sec" id="today-refresh" disabled>Actualiser</button>
+        <button type="button" class="host-btn host-btn-pri" id="today-close">Retour en caisse</button>
+      </div>`, { onMount(card) {
+        card.classList.add("today-card");
+        const time = card.querySelector("#today-time");
+        const list = card.querySelector(".today-list");
+        const refresh = card.querySelector("#today-refresh");
+        card.querySelector("#today-close").onclick = closeModal;
+        refresh.onclick = () => openToday(scope);
+        const current = () => card.isConnected && todayScope === scope;
+        async function load() {
+          let result;
+          try { result = navigator.onLine === false ? { offline: true } : await api.merchantToday(scope); }
+          catch { result = {}; }
+          if (!current()) return;
+          if (result.changed) { closeModal(); refreshIndicator(); return; }
+          refresh.disabled = false;
+          time.textContent = "";
+          if (result.offline || !navigator.onLine) {
+            list.textContent = "Hors connexion. Reconnectez la caisse puis actualisez.";
+            return;
+          }
+          if (!result.rows?.length) {
+            list.textContent = result.rows ? "Aucune rubrique accessible pour ce profil." : "Lecture impossible. Réessayez.";
+            return;
+          }
+          time.textContent = "Actualisé à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+          for (const row of result.rows) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.disabled = !Number.isSafeInteger(row.count);
+            button.className = "today-row" + (row.urgent ? " urgent" : "");
+            button.innerHTML = "<strong></strong><small></small><b></b>";
+            button.querySelector("strong").textContent = row.label;
+            button.querySelector("small").textContent = row.hint;
+            button.querySelector("b").textContent = button.disabled ? "—" : row.count;
+            button.onclick = async () => {
+              if (!current() || list.inert) return;
+              list.inert = true;
+              refresh.disabled = true;
+              try {
+                if (await api.openTodayModule(scope, row.key)) {
+                  if (current()) closeModal();
+                  return;
+                }
+              } catch { /* preserve the current ticket on a failed navigation */ }
+              if (!current()) return;
+              list.inert = false;
+              refresh.disabled = false;
+              time.textContent = "Ouverture impossible. Actualisez le volet.";
+            };
+            list.appendChild(button);
+          }
+        }
+        void load();
+      } });
+  }
+
   const statusButton = document.getElementById("register-status") || document.createElement("button");
   if (!statusButton.isConnected) {
     statusButton.id = "register-status";
@@ -1037,6 +1111,13 @@
     try {
       const st = await api.merchantStatus();
       const sales = st.offlineSales;
+      const scope = st.active && api.merchantToday && st.todayScope || "";
+      if (scope !== todayScope) {
+        todayScope = scope;
+        if (modalEl.querySelector(".today-card")) closeModal();
+        todayButton?.classList.toggle("hidden", !scope);
+        document.body.classList.toggle("has-today", !!scope);
+      }
       const reviews = (st.payments?.length || 0) + (sales?.held.length || 0);
       const text = [
         st.offline || navigator.onLine === false ? "Hors ligne" : st.syncing ? "Synchronisation…" : "En ligne",
@@ -1054,7 +1135,10 @@
     } catch { /* The host may still be starting. */ }
   }
   window.addEventListener("online", refreshIndicator);
-  window.addEventListener("offline", refreshIndicator);
+  window.addEventListener("offline", () => {
+    if (modalEl.querySelector(".today-card")) openToday(todayScope);
+    refreshIndicator();
+  });
   setInterval(refreshIndicator, 4000);
 
   const opNames = { saveTicket: "Enregistrement", moveTicket: "Déplacement", voidTicket: "Annulation",

@@ -709,6 +709,39 @@ body.rs-active .app-root {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
 }
 #register-status.attention { background: #853b0b; }
+#register-bar { display: flex; }
+#register-status { min-width: 0; }
+#today-open {
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex: none;
+  padding: 0 16px; border-left: 1px solid #ffffff50; background: #175444; color: white;
+  font-size: 13px; font-weight: 700;
+}
+#today-open:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+body.has-today #register-status { height: 40px; }
+body.has-status.has-today .app-root { height: calc(100% - 40px); }
+body.has-status.has-today.rs-active .app-root { height: calc(100% - 82px); }
+.host-card.today-card { width: min(560px, 100%); display: flex; flex-direction: column; }
+.today-list { display: grid; gap: 8px; min-height: 0; overflow: auto; padding: 3px; }
+.today-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px;
+  align-items: center; text-align: left; min-height: 60px; padding: 10px 14px;
+  background: var(--pos-panel, #fff); border: 1px solid var(--pos-line, #d6e1de);
+  color: var(--pos-ink, #103830); border-radius: 12px; font-size: 14px;
+}
+.today-row:not(:disabled):hover { background: var(--pos-well, #eef7f4); }
+.today-row.urgent { border-left: 4px solid #d88a17; padding-left: 11px; }
+.today-row small { grid-column: 1; font-size: 12px; line-height: 1.35; color: var(--pos-muted, #52665f); overflow-wrap: anywhere; }
+.today-row b { grid-column: 2; grid-row: 1 / 3; font-size: 18px; font-variant-numeric: tabular-nums; }
+.today-row:not(:disabled) b::after { content: " ›"; font-weight: 500; }
+.today-card .host-actions { display: flex; gap: 8px; margin-top: 12px; }
+.today-card .host-btn { flex: 1; padding-inline: 8px; min-height: 44px; }
+@media (max-height: 600px), (max-width: 520px) {
+  .host-modal:has(.today-card) { padding: 8px; }
+  .host-card.today-card { padding: 14px; }
+  .today-card .sub { margin-bottom: 5px; }
+  .today-row { min-height: 52px; padding-block: 6px; }
+  .today-list { gap: 5px; }
+}
 body.has-status .app-root { height: calc(100% - 28px); }
 body.has-status.rs-active .app-root { height: calc(100% - 70px); }
 @media (max-height: 580px) {

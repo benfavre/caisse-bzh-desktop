@@ -1,21 +1,13 @@
-# caisse.bzh 2.3.0 pour Windows, macOS et Linux
+# caisse.bzh 2.3.1 pour Windows, macOS et Linux
 
-**En salle et en cuisine**
+## À faire aujourd’hui
 
-- Ouvrez **Poste → Service partagé** pour retrouver le plan de salle, les commandes à emporter et les notes sur plusieurs écrans. Vous pouvez séparer ou réunir les tickets avant de les transmettre en caisse.
-- Sur tablette, scannez le QR code puis confirmez le rôle de l’appareil en caisse. Vous pouvez rouvrir la salle pendant douze heures au maximum sans rescanner. L’accès depuis un navigateur nécessite une adresse HTTPS de confiance.
-- En cuisine, suivez les plats par service et repérez les préparations qui dépassent quinze minutes. En salle, voyez qui consulte chaque ticket.
+Les boutiques pilotes disposent d’un bouton dans la barre d’état. Retrouvez les commandes web à préparer, les mises de côté, les retouches et SAV, ainsi que les commandes client reçues. Chaque rubrique ouvre son module dans la caisse. Les tâches dépendent des droits de la personne connectée et restent masquées en formation.
 
-**En cas de coupure**
+## Encaisser sur un petit écran
 
-- Avec trois caisses configurées à l’avance, si le poste qui coordonne le service s’arrête, les deux autres reprennent les tables et les commandes dès qu’elles communiquent entre elles. Une caisse isolée suspend les modifications. Les paiements restent sur la caisse.
-- Si une transmission est interrompue, vérifiez le brouillon en caisse avant de poursuivre. Le nouveau poste signale l’envoi à contrôler et évite de le renvoyer en double.
+- Le pavé des espèces et la saisie d’un article libre s’adaptent à la hauteur disponible.
+- Une fois le règlement saisi, le montant et la validation restent visibles. Vous pouvez encore corriger le règlement avant de valider la vente.
+- Les fenêtres de la caisse se parcourent au clavier. La touche Échap permet de revenir au ticket.
 
-**Sur le poste de caisse**
-
-- Sous Windows, les bibliothèques nécessaires au démarrage du moteur sont désormais fournies avec l’application. Les polices sont disponibles hors connexion.
-- Le thème sombre couvre aussi le catalogue et le panier. L’afficheur client indique le total et la monnaie rendue. Sur les imprimantes réseau ESC/POS configurées en 58 ou 80 mm, réimprimer un ticket ne rouvre pas le tiroir.
-- Retrouvez les alertes de commandes web et les impressions à contrôler. Lors d’une assistance autorisée, le bouton **Diagnostic** affiche l’état du poste.
-- Vous pouvez relancer un téléchargement interrompu. Avant d’installer la mise à jour, la caisse vérifie les tickets, le service, les paiements et les sessions d’assistance, y compris la nuit.
-
-Avant la mise à jour, terminez les opérations en cours, vérifiez que le poste est synchronisé et clôturez le service.
+Terminez le ticket en cours avant de redémarrer pour installer la mise à jour. Si vous avez installé la caisse depuis le Microsoft Store, utilisez ses mises à jour.
