@@ -63,6 +63,7 @@ export class AotWorkerHost {
     this.stdoutBuf = "";
     this.waiters = [];
     this.queue = Promise.resolve();
+    this.pendingCommands = 0;
     this.asyncIds = new Set();
     this.viewportState = { width: 1366, dark: false };
     this.closed = false;
@@ -160,7 +161,8 @@ export class AotWorkerHost {
   }
 
   #enqueue(fn) {
-    const run = this.queue.then(fn, fn);
+    this.pendingCommands++;
+    const run = this.queue.then(fn, fn).finally(() => { this.pendingCommands--; });
     this.queue = run.catch(() => {});
     return run;
   }

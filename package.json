@@ -1,6 +1,6 @@
 {
   "name": "caisse-bzh-desktop",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "type": "module",
   "description": "caisse.bzh — la caisse qui suit tout votre service (application de bureau)",
@@ -27,10 +27,12 @@
     "dist": "electron-builder --config electron-builder.config.cjs --publish never",
     "dist:store": "electron-builder --config electron-builder.store.cjs --win --x64 --publish never",
     "test:desktop": "node scripts/test-desktop.mjs",
-    "test:web": "electron tests/web-offline-smoke.mjs"
+    "test:web": "electron tests/web-offline-smoke.mjs",
+    "test:soak": "node scripts/test-register-soak.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",
+    "iconv-lite": "^0.6.3",
     "ws": "^8.23.4"
   },
   "devDependencies": {

@@ -168,3 +168,24 @@ for (const web of [false, true]) {
     assert.deepEqual(restored.outbox.recover(cached).state.tickets,{});
   });
 }
+
+test("desktop tracks closed shifts and passes the matched sale to the printer only on first issue", async t => {
+  const f = fixture(t, false);
+  const bridge = f.open(), printed = [];
+  bridge.onPrintReceipt = (receipt, options) => printed.push({ receipt, options });
+  assert.equal(bridge.statusSummary().registerIdle, false);
+  f.respond(200, { ...sealed, shift: { open: true }, tickets: {}, nativePrint: doc });
+  await register(bridge, pay);
+  assert.equal(bridge.statusSummary().registerIdle, false);
+  assert.deepEqual(printed[0].options.sale, sealed.sale);
+  await bridge.handle({ op: "merchant/printLast" });
+  assert.equal(printed.length, 2);
+  assert.equal(printed[1].options, undefined);
+  f.respond(200, { ...ok, shift: null, tickets: {} });
+  await register(bridge, { op: "closeShift" });
+  assert.equal(bridge.statusSummary().registerIdle, true);
+  assert.equal(bridge.lastSealedPrint, null);
+  f.respond(200, { ...ok, shift: null, tickets: { open: draft.ticket } });
+  await register(bridge, { ...draft, ticket: { id: "new" } });
+  assert.equal(bridge.statusSummary().registerIdle, false);
+});
