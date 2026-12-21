@@ -5,6 +5,7 @@ const ASSETS = [
   "./",
   "./index.html",
   "./aot-app.css",
+  "./prism-dom-style.js",
   "./app.js",
   "./web-bridge.js",
   "./prism-web-worker.js",

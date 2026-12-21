@@ -1,0 +1,11 @@
+{
+  "format": "bext-desktop-runtime-1",
+  "bextGitSha": "96426f114088cbbd8eb8e47508d2a5d3406869e7",
+  "files": {
+    "prism-dom-style.js": "7600a0cad39e46c8dcb881393a5877f3ec627d39637cf27b9a8be71b213069d7",
+    "prism-dom-renderer.js": "05db38fc1bc5437ac0fad8e016fabb7dff3d6037888829e8824a9dfb59543722",
+    "settings-store.cjs": "c115ada62c85dda3b3f3388af33660784d926d49d9029978334948b1af3c1d2e",
+    "lan-hardware.cjs": "cbe79a305a8e40b5589aa2c7554b6bc0124962778f423e990793fbe4c0c27bf2",
+    "updater.cjs": "348efd6c809c2e1bed80637dde1babfe86a3cd4a4827caef8561773e9dd37b9f"
+  }
+}

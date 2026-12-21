@@ -269,6 +269,7 @@ writeFileSync(
         `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self'; worker-src 'self'; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; manifest-src 'self';">\n  <link rel="icon" href="./icon.png" sizes="any">\n  <link rel="apple-touch-icon" href="./icon.png">\n  <link rel="manifest" href="./manifest.webmanifest">`
       )
       .replace("Moteur natif AOT · Démarrage instantané", "Moteur PRISM · Démarrage instantané")
+      .replace('<script src="./vendor/prism-runtime/prism-dom-style.js"></script>', '<script src="./prism-dom-style.js"></script>')
       .replace('<script src="./aot-renderer.js"></script>', '<script src="./web-bridge.js"></script>\n  <script type="module" src="./app.js"></script>');
     // The existing Bun relay injects both items (and a development nonce).
     // Standalone builds must load the same bridge exactly once.
@@ -280,6 +281,7 @@ writeFileSync(
     const css = readFileSync(path.join(root, "electron/aot-app.css"), "utf8").replaceAll("aot-asset://", "./");
     writeFileSync(path.join(outDir, "aot-app.css"), css, "utf8");
 
+    copyFileSync(path.join(root, "electron/vendor/prism-runtime/prism-dom-style.js"), path.join(outDir, "prism-dom-style.js"));
     copyFileSync(path.join(root, "electron/aot-renderer.js"), path.join(outDir, "app.js"));
     copyFileSync(path.join(root, "build/icon.png"), path.join(outDir, "icon.png"));
     copyFileSync(path.join(root, "web/manifest.webmanifest"), path.join(outDir, "manifest.webmanifest"));
@@ -287,6 +289,7 @@ writeFileSync(
     const shell = createHash("sha256");
     for (const name of [
       "index.html",
+      "prism-dom-style.js",
       "app.js",
       "web-bridge.js",
       "prism-web-worker.js",

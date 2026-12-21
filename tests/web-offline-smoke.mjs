@@ -45,7 +45,11 @@ function reply(path, data) {
 }
 const types = { ".js": "application/javascript", ".html": "text/html", ".css": "text/css", ".png": "image/png",
   ".json": "application/json", ".ttf": "font/ttf", ".webmanifest": "application/manifest+json" };
+// Chromium may reset per-page network emulation during navigation. Keep
+// the fixture unreachable until the test explicitly reconnects.
+let disconnected = false;
 const server = createServer(async (req, res) => {
+  if (disconnected) return req.socket.destroy();
   if (req.url === "/__caisse/fetch") {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -89,14 +93,16 @@ async function run() {
   await win.loadURL(url);
   await until("window.prismAot?.merchantStatus().then(s => s.offlineSales?.ready)");
   page.debugger.attach("1.3");
-  const disconnect = offline => page.debugger.sendCommand("Network.emulateNetworkConditions", {
-    offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
-  });
+  const disconnect = async offline => {
+    disconnected = offline;
+    await page.debugger.sendCommand("Network.emulateNetworkConditions", {
+      offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+    });
+    await until(offline ? "!navigator.onLine" : "navigator.onLine");
+  };
   await disconnect(true);
-  await until("!navigator.onLine");
   await win.loadURL(url);
   await disconnect(true);
-  await until("!navigator.onLine");
   // Keep the printable receipt, suppress the OS printer dialog in this test.
   await js(`document.addEventListener("load", event => {
     if (event.target instanceof HTMLIFrameElement) {
@@ -115,9 +121,11 @@ async function run() {
   await until('document.body.innerText.includes("TICKET PROVISOIRE H-TEST-000001")');
   await until('window.testReceipt?.includes("H-TEST-000001")');
   await win.loadURL(url);
+  await disconnect(true);
   await until("window.prismAot?.merchantStatus().then(s => s.offlineSales?.pending.length === 1)");
   assert.equal(await js("window.prismAot.merchantStatus().then(s => s.pendingQueue)"), 0);
   assert.ok(!(await js("JSON.stringify(localStorage)")).includes(chainKey));
+  assert.equal(synced.length, 0);
   await disconnect(false);
   await until("window.prismAot.merchantStatus().then(s => !s.syncing && s.offlineSales?.recent[0]?.fiscalNo === 18)");
   assert.equal(synced.length, 1);
