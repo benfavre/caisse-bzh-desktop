@@ -105,13 +105,17 @@ jobs:
           BEXT_ROOT: ${{ github.workspace }}/.bext
         run: |
           npm run build:web
-          # Ubuntu restricts user namespaces. Use Chrome's system-owned helper
-          # only in test trees, leaving the distributable AppImage unchanged.
-          test -u /opt/google/chrome/chrome-sandbox
+          # Ubuntu restricts user namespaces. Prepare Electron's verified
+          # helper only on this disposable VM, outside the packaging inputs.
           node -e "require('electron')"
+          helper="/usr/local/lib/caisse-chrome-sandbox"
+          sudo install -o root -g root -m 0755 node_modules/electron/dist/chrome-sandbox "$helper"
+          echo "a4f6dfd7325ddd55f94ddc0c487d22726d40ef099ded6475d5dffe236e277896  $helper" | sha256sum --check
+          sudo chmod 4755 "$helper"
+          echo "CAISSE_TEST_SANDBOX=$helper" >> "$GITHUB_ENV"
           mv node_modules/electron/dist/chrome-sandbox "$RUNNER_TEMP/electron-sandbox"
           trap 'mv -f "$RUNNER_TEMP/electron-sandbox" node_modules/electron/dist/chrome-sandbox' EXIT
-          ln -sfn /opt/google/chrome/chrome-sandbox node_modules/electron/dist/chrome-sandbox
+          ln -s "$helper" node_modules/electron/dist/chrome-sandbox
           xvfb-run -a npm run test:web
           xvfb-run -a npm run test:desktop
       - name: Build installers and update manifests
@@ -148,7 +152,7 @@ jobs:
         run: |
           chmod +x release/*.AppImage
           release/*.AppImage --appimage-extract > /dev/null
-          ln -sfn /opt/google/chrome/chrome-sandbox squashfs-root/chrome-sandbox
+          ln -sfn "$CAISSE_TEST_SANDBOX" squashfs-root/chrome-sandbox
           xvfb-run -a node scripts/test-packaged.mjs squashfs-root/caisse-bzh
       - name: Upgrade a disposable 2.1.0 installation after an interrupted download
         if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && (runner.os == 'Windows' || runner.os == 'Linux')
@@ -164,8 +168,11 @@ jobs:
             node scripts/test-stable-upgrade.mjs stable.exe
           else
             curl -fsSL --retry 3 "$base-linux-x86_64.AppImage" -o stable.AppImage
-            CAISSE_TEST_SYSTEM_SANDBOX=1 xvfb-run -a node scripts/test-stable-upgrade.mjs stable.AppImage
+            xvfb-run -a node scripts/test-stable-upgrade.mjs stable.AppImage
           fi
+      - name: Remove the Linux test helper
+        if: always() && runner.os == 'Linux'
+        run: sudo rm -f /usr/local/lib/caisse-chrome-sandbox
       - name: Verify update manifests and report package checksums
         run: node scripts/verify-release-files.mjs ${{ matrix.platform }}
       # Artifacts of this public repository are downloadable by other users.

@@ -68,10 +68,10 @@ function extractLinux(folder) {
   mkdirSync(cwd);
   execFileSync(image, ["--appimage-extract"], { cwd, stdio: "ignore" });
   const root = join(cwd, "squashfs-root");
-  if (process.env.CAISSE_TEST_SYSTEM_SANDBOX === "1") {
+  if (process.env.CAISSE_TEST_SANDBOX) {
     const helper = join(root, "chrome-sandbox");
     rmSync(helper);
-    symlinkSync("/opt/google/chrome/chrome-sandbox", helper);
+    symlinkSync(process.env.CAISSE_TEST_SANDBOX, helper);
   }
   return root;
 }
