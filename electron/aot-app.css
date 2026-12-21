@@ -31,8 +31,15 @@ html, body {
   user-select: none;
 }
 body.dark {
-  background: #0f171c;
-  color: #eef3f5;
+  --pos-canvas: #0f171c;
+  --pos-panel: #1b2832;
+  --pos-well: #263745;
+  --pos-primary: #235784;
+  --pos-line: #415665;
+  --pos-ink: #eef3f5;
+  --pos-muted: #b6c8d6;
+  background: var(--pos-canvas);
+  color: var(--pos-ink);
 }
 input, textarea, select {
   user-select: text;
@@ -533,3 +540,24 @@ body.has-status.rs-active .app-root { height: calc(100% - 70px); }
 .recovery-list > div { padding: 10px 0; overflow-wrap: anywhere; }
 .recovery-list > div + div { border-top: 1px solid #e6d7bd; }
 .recovery-list small { display: block; margin: 4px 0; }
+
+body.dark .host-card, body.dark .host-tabs button.active {
+  background: var(--pos-panel);
+  color: var(--pos-ink);
+}
+body.dark .host-card h2, body.dark .host-field label { color: var(--pos-ink); }
+body.dark .host-card p.sub, body.dark .host-tabs button:not(.active) { color: var(--pos-muted); }
+body.dark :is(.host-tabs, .host-btn-sec, .host-field input, .host-field select, .host-list button) {
+  background: var(--pos-well);
+  color: var(--pos-ink);
+  border-color: var(--pos-line);
+}
+
+/* Leave enough room for “Tickets en attente” between its neighbours. */
+@media (max-width: 1100px) {
+  .pos-tabs .pos-tab {
+    min-width: max-content !important;
+    padding-inline: 8px !important;
+    column-gap: 4px !important;
+  }
+}

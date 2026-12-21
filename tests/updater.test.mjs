@@ -117,3 +117,52 @@ test("unsigned macOS: newer release detected, pointed to the download page", asy
   assert.equal(c.install().reason, "not-ready", "never installs itself");
   c.dispose();
 });
+
+test("both update paths require an idle worker and confirmed register state", async () => {
+  const { registerAllowsUpdate } = await import("../electron/updater.mjs");
+  const worker = { started: true, pendingCommands: 0, asyncIds: new Set() };
+  const floor = { screen: "floor", checkpoint: null };
+  const live = { active: true, registerIdle: true };
+  const demo = { screen: "order", checkpoint: { schema: 1, draft: null } };
+  const idle = (frame, merchant = live, state = worker, support = false) =>
+    registerAllowsUpdate(frame, merchant, state, support);
+  assert.ok(idle(floor));
+  for (const screen of ["order", "cash", "pay", "receipt", "waiting"])
+    assert.equal(idle({ screen }), false);
+  for (const patch of [{ registerIdle: false }, { registerIdle: undefined }, { offline: true },
+    { pendingQueue: 1 }, { payments: [{}] }, { storageError: true }, { syncing: true },
+    { offlineSales: { pending: [{}] } }, { offlineSales: { held: [{}] } }])
+    assert.equal(idle(floor, { ...live, ...patch }), false);
+  for (const patch of [{ started: false }, { pendingCommands: 1 }, { asyncIds: new Set([1]) }])
+    assert.equal(idle(floor, live, { ...worker, ...patch }), false);
+  assert.equal(idle(floor, live, worker, true), false);
+  assert.equal(idle(floor, { active: false }), false);
+  for (const patch of [{ draft: { lines: [{}] } }, { heldTickets: [{}] }])
+    assert.equal(idle({ ...demo, checkpoint: { ...demo.checkpoint, ...patch } }, { active: false }), false);
+  assert.ok(idle(demo, { active: false }));
+  const s = setup({ canInstall: () => idle(floor) });
+  s.updater.emit("update-downloaded", { version: "2.1.1" });
+  worker.pendingCommands++;
+  for (const silent of [true, false]) assert.equal(s.controller.install({ silent }).reason, "unsaved");
+  worker.pendingCommands--;
+  assert.equal(s.controller.install().ok, true);
+  s.controller.dispose();
+});
+
+test("interrupted downloads and failed installer launches can be retried", async () => {
+  const s = setup();
+  s.updater.checkForUpdates = async () => {
+    s.updater.emit("update-available", { version: "2.1.1" });
+    return { downloadPromise: Promise.reject(Error("interrupted")) };
+  };
+  await s.controller.check();
+  assert.equal(s.controller.snapshot().phase, "error");
+  s.updater.checkForUpdates = async () => s.updater.emit("update-downloaded", { version: "2.1.1" });
+  await s.controller.check();
+  s.updater.quitAndInstall = () => { throw Error("failed"); };
+  assert.equal(s.controller.install().ok, false);
+  assert.equal(s.controller.snapshot().phase, "error");
+  await s.controller.check();
+  assert.equal(s.controller.snapshot().phase, "ready");
+  s.controller.dispose();
+});

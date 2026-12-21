@@ -1,6 +1,19 @@
 // updater.mjs — electron-updater state machine (from benfavre/caviard, adapted for a till).
 // Explicit and overnight installs both require a fresh, safe recovery report.
 import { EventEmitter } from "node:events";
+export function registerAllowsUpdate(frame, merchant, worker, supportActive) {
+  if (!worker?.started || worker.pendingCommands || worker.asyncIds.size || supportActive ||
+      !merchant || merchant.storageError || merchant.syncing || merchant.pendingQueue ||
+      merchant.payments?.length || merchant.offlineSales?.pending?.length || merchant.offlineSales?.held?.length)
+    return false;
+  if (merchant.active) {
+    return frame?.screen === "floor" && merchant.registerIdle === true && !merchant.offline;
+  }
+  const cp = frame?.checkpoint;
+  return ["order", "floor"].includes(frame?.screen) && cp?.schema === 1 &&
+    (cp.draft === null || cp.draft?.lines?.length === 0) && !cp.heldTickets?.length;
+}
+
 export class UpdateController extends EventEmitter {
   constructor(
     updater,
@@ -87,7 +100,10 @@ export class UpdateController extends EventEmitter {
     this.pending = (async () => {
       try {
         const result = await this.updater.checkForUpdates();
-        result?.downloadPromise?.catch(() => {});
+        result?.downloadPromise?.catch(() => {
+          if (this.state.phase === "downloading")
+            this.set({ phase: "error", message: "Téléchargement interrompu. Réessayez plus tard." });
+        });
       } catch {
         this.set({
           phase: "error",
@@ -112,9 +128,14 @@ export class UpdateController extends EventEmitter {
         message: "Revenez à la caisse, terminez les tickets, synchronisez les ventes et clôturez le service avant de redémarrer.",
       };
     this.set({ phase: "installing" });
-    this.onInstall();
-    this.updater.quitAndInstall(silent, true);
-    return { ok: true };
+    try {
+      this.onInstall();
+      this.updater.quitAndInstall(silent, true);
+      if (this.state.phase === "installing") return { ok: true };
+    } catch {
+      this.set({ phase: "error", message: "Impossible de lancer la mise à jour. Réessayez plus tard." });
+    }
+    return { ok: false, reason: "install", message: this.state.message };
   }
   // Unsigned macOS builds cannot install updates: they only learn that a newer
   // version exists and point to the download page.

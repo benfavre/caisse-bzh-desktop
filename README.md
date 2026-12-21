@@ -60,6 +60,8 @@ npm run build:aot -- --compiler=bun-aot --runtime-mode=standalone
 # Tests unitaires, pont API, journal chiffré Electron & PWA, signatures Windows
 npm test
 npm run test:desktop              # deux lancements hors ligne (xvfb-run -a sous Linux headless)
+npm run test:soak                 # 500 ventes de formation et 5 reprises avec un panier en cours
+npm run test:soak -- /chemin/vers/resources  # même scénario avec le moteur du poste installé
 
 # Lancer l'application Electron en local
 npm start

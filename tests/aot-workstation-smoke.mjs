@@ -36,8 +36,15 @@ async function run() {
   assert.equal(await js("typeof window.require"), "undefined");
   const fonts = await js(`Promise.all([...document.fonts].map(async face => (await face.load()).family))`);
   assert.deepEqual(fonts.sort(), ["Instrument Sans", "JetBrains Mono", "Unbounded"]);
+  const background = 'getComputedStyle(document.querySelector("#app main")).backgroundColor';
   if (!process.argv.includes("--restart")) {
+    await js('prismAot.setTheme("dark")');
+    await until(() => js(background + ' === "rgb(15, 23, 28)"'), "dark register");
     await js(`document.querySelector('${selector}').click()`);
+  } else {
+    assert.equal(await js(background), "rgb(15, 23, 28)");
+    await js('prismAot.setTheme("light")');
+    await until(() => js(background + ' === "rgb(251, 247, 238)"'), "light register");
   }
   await until(() => {
     try { return JSON.parse(readFileSync(join(profile,"training-checkpoint.json"))).draft?.lines?.length === 1; }

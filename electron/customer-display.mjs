@@ -32,3 +32,19 @@ export function extractCustomerDisplayState(frame, { shopName = "", theme = "lig
     } : null,
   };
 }
+
+// Called only for a receipt matched to the register reply. A duplicata, Z or
+// refund must never trigger the cash drawer, even if its text mentions cash.
+export function completedSale(doc, payload, sale) {
+  if (payload?.op !== "settle" || doc?.kind !== "sale" || doc.copyNumber ||
+      !sale?.ticketId || sale.ticketId !== payload.ticketId || !Number.isFinite(sale.total)) return null;
+  const payments = Array.isArray(sale.payments) ? sale.payments : [];
+  const labels = { cash: "Espèces", card: "Carte", cheque: "Chèque", mobile: "Mobile" };
+  return {
+    cash: payments.some(p => p?.method === "cash" && p.amount > 0),
+    totalCents: toCents(sale.total) + toCents(sale.tip || 0),
+    changeCents: payments.reduce((sum, p) => sum + toCents(p?.change || 0), 0),
+    method: payments.map(p => labels[p?.method] || p?.method).filter(Boolean).join(" + "),
+    at: Date.now(),
+  };
+}

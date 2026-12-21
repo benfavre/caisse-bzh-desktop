@@ -16,7 +16,7 @@ import electronUpdater from "electron-updater";
 import { APP_ORIGIN, externalUrl } from "./security.mjs";
 import { exchange as hwExchange, TargetStore, portUse, isPrivateIPv4, allowedPort } from "./hardware.mjs";
 import { spoolRaw } from "./spooler.mjs";
-import { UpdateController, nightlyInstallDue, isNewerVersion } from "./updater.mjs";
+import { UpdateController, registerAllowsUpdate, nightlyInstallDue, isNewerVersion } from "./updater.mjs";
 import { manualCheck, updateCheckItem, updateStatus } from "./update-menu.mjs";
 import {
   loadSettings,
@@ -37,7 +37,8 @@ import {
   importableSettings,
 } from "./printing.mjs";
 import { WebOrderWatcher } from "./web-orders.mjs";
-import { extractCustomerDisplayState } from "./customer-display.mjs";
+import { thermalReceipt } from "./thermal.mjs";
+import { completedSale, extractCustomerDisplayState } from "./customer-display.mjs";
 import { createLogger } from "./log.mjs";
 import { desktopDistribution } from "./distribution.mjs";
 import { changeLabelSetting, DEFAULT_LABEL_FORMAT, LABEL_FORMATS, labelOptions, labelPdfOptions } from "./labels.mjs";
@@ -76,7 +77,10 @@ let journal = null;
 let targets = null;
 let currentFrame = null;
 let currentTheme = "light";
-let lastSealedReceipt = null;
+function lastReceipt() {
+  const doc = merchant?.lastSealedPrint;
+  return merchant?.active() && doc?.shopId === merchant.session.shop ? doc : null;
+}
 let lastSaleSummary = null;
 let idleLockTriggered = false;
 let workerRecovering = false;
@@ -188,7 +192,7 @@ async function pushCustomerDisplay() {
     liveTotalCents,
     shopName: m.active ? (m.shopName || m.shopId || "caisse.bzh") : "caisse.bzh",
     theme: currentTheme,
-    lastSale: lastSaleSummary,
+    lastSale: lastSaleSummary?.receipt === lastReceipt() ? lastSaleSummary : null,
   });
   customerWin.webContents.send("cd:update", payload);
 }
@@ -260,7 +264,7 @@ function syncTray() {
     { label: "Afficher la caisse", click: () => focusTill() },
     { label: "Réglages du poste…", click: () => { focusTill(); openPreferences?.("general"); } },
     { type: "separator" },
-    { label: "Réimprimer le dernier ticket", enabled: !!lastSealedReceipt, click: () => printSealedReceipt(lastSealedReceipt, { auto: false }) },
+    { label: "Réimprimer le dernier ticket", enabled: !!lastReceipt(), click: () => printSealedReceipt(lastReceipt(), { auto: false }) },
     { label: "Ouvrir le tiroir-caisse", enabled: !!settings.cashDrawer?.enabled, click: () => openCashDrawer() },
     ...(m.active ? [{ label: "Synchroniser maintenant", click: () => { merchant.flushOfflineQueue(true).catch(() => {}); } }] : []),
     { type: "separator" },
@@ -268,17 +272,9 @@ function syncTray() {
   ]));
 }
 
-function ticketOpenInFrame() {
-  const cp = currentFrame?.checkpoint;
-  if (!cp || typeof cp !== "object") return false;
-  if (cp.draft && Array.isArray(cp.draft.lines) && cp.draft.lines.length > 0) return true;
-  return Array.isArray(cp.heldTickets) && cp.heldTickets.length > 0;
-}
-
 function canInstall() {
   if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
-  const m = merchant?.statusSummary();
-  return !ticketOpenInFrame() && !m?.pendingQueue && !m?.offlineSales?.pending.length && !m?.payments?.length && !m?.storageError && !m?.syncing;
+  return registerAllowsUpdate(currentFrame, merchant?.statusSummary(), aotWorker, remoteSupport?.active);
 }
 
 function applyKeepAwake() {
@@ -323,16 +319,6 @@ function printerConfigSnapshot() {
     receiptAutoPrint: autoMode,
     autoPrint: autoMode !== "manual" && hasPrinter,
   };
-}
-
-function isCashReceipt(printDoc) {
-  if (!printDoc || typeof printDoc !== "object") return false;
-  const label = String(printDoc.paymentMethod || printDoc.method || printDoc.paymentLabel || "").toLowerCase();
-  if (/cash|esp[eè]ce/.test(label)) return true;
-  if (Array.isArray(printDoc.payments)) {
-    return printDoc.payments.some((p) => /cash|esp[eè]ce/.test(String(p?.method || p?.type || p?.label || "").toLowerCase()));
-  }
-  return false;
 }
 
 async function probeTcpTarget(host, port) {
@@ -412,23 +398,21 @@ async function printDemo(parent = win, pdf = false, pattern = null) {
   }
 }
 
-async function printSealedReceipt(printDoc, { auto = false } = {}) {
+async function printSealedReceipt(printDoc, { auto = false, payload, sale } = {}) {
   if (!printDoc) {
     if (!auto) sendToast("Aucun ticket scellé récent à imprimer");
     return { ok: false, error: "Aucun ticket scellé récent" };
   }
   if (auto) {
-    lastSealedReceipt = printDoc;
-    lastSaleSummary = {
-      totalCents: Number(printDoc.totalCents ?? printDoc.total ?? 0),
-      changeCents: Number(printDoc.changeCents ?? printDoc.change ?? 0),
-      method: String(printDoc.paymentLabel || printDoc.paymentMethod || ""),
-      at: Date.now(),
-    };
+    const summary = completedSale(printDoc, payload, sale);
+    lastSaleSummary = summary && { ...summary, receipt: printDoc };
     pushCustomerDisplay();
     syncTray();
-    if (settings.cashDrawer?.enabled && settings.cashDrawer.autoOpenOnCash && isCashReceipt(printDoc)) {
-      openCashDrawer({ quiet: true }).catch(() => {});
+    buildMenu();
+    if (summary?.cash && settings.cashDrawer?.enabled && settings.cashDrawer.autoOpenOnCash) {
+      // The drawer and printer share one target. Finish the pulse before printing.
+      const drawer = await openCashDrawer({ quiet: true }).catch(() => null);
+      if (!drawer?.ok) sendToast("Vérifiez l’ouverture du tiroir-caisse.");
     }
     if (settings.receiptAutoPrint === "manual") {
       return { ok: true, skipped: true };
@@ -437,16 +421,22 @@ async function printSealedReceipt(printDoc, { auto = false } = {}) {
 
   const netP = settings.networkPrinter;
   const forceConfirm = auto && settings.receiptAutoPrint === "ask";
-  if (!forceConfirm && printDoc.escposBase64 && netP?.enabled && netP.host) {
+  if (!forceConfirm && netP?.enabled && netP.host) {
+    const data = thermalReceipt(printDoc, netP.width);
     const r = await hwExchange(
-      { host: netP.host, port: netP.port || 9100, data: printDoc.escposBase64, read: 0, timeoutMs: 5000 },
+      { host: netP.host, port: netP.port || 9100, data, read: 0, timeoutMs: 5000 },
       { store: targets, approve: approveTarget }
     );
     if (r.ok) {
       sendToast(`Ticket envoyé à ${netP.host}:${netP.port || 9100}`);
       return { ok: true };
     }
+    if (printOutcome(r) === "uncertain") {
+      sendToast("Impression incertaine. Vérifiez la sortie avant de demander un duplicata.");
+      return { ok: false, error: "uncertain" };
+    }
     log.warn("lan escpos print failed", r.error);
+    sendToast("Échec de l’impression réseau. Vérifiez l’imprimante.");
   }
 
   const printers = await printersList().catch(() => []);
@@ -769,7 +759,7 @@ async function buildMenu() {
     {
       label: "Matériel",
       submenu: [
-        { label: "Réimprimer le dernier ticket", accelerator: "CmdOrCtrl+Shift+R", enabled: !!lastSealedReceipt, click: () => printSealedReceipt(lastSealedReceipt, { auto: false }) },
+        { label: "Réimprimer le dernier ticket", accelerator: "CmdOrCtrl+Shift+R", enabled: !!lastReceipt(), click: () => printSealedReceipt(lastReceipt(), { auto: false }) },
         { label: "Ouvrir le tiroir-caisse", accelerator: "CmdOrCtrl+Shift+D", enabled: !!settings.cashDrawer?.enabled, click: () => openCashDrawer() },
         { label: "Imprimer un ticket de démonstration", accelerator: "CmdOrCtrl+Shift+P", click: () => printDemo() },
         { type: "separator" },
@@ -994,6 +984,8 @@ app.whenReady().then(async () => {
       return { ok: r.ok, sent: r.sent, reply, error: r.error || "" };
     },
     onStatusChange: () => {
+      if (lastSaleSummary?.receipt !== lastReceipt()) lastSaleSummary = null;
+      syncTray();
       void webOrders?.poll();
       return buildMenu();
     },
@@ -1263,7 +1255,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("hardware:reprint-last", async (event) => {
     trustedRenderer(event);
-    return await printSealedReceipt(lastSealedReceipt, { auto: false });
+    return await printSealedReceipt(lastReceipt(), { auto: false });
   });
   ipcMain.handle("hardware:kick-drawer", async (event) => {
     trustedRenderer(event);
@@ -1324,7 +1316,7 @@ app.whenReady().then(async () => {
       } else if (name === "labelHardware") openPreferences("labels");
     },
     print: printDemo,
-    reprintLast: () => printSealedReceipt(lastSealedReceipt, { auto: false }),
+    reprintLast: () => printSealedReceipt(lastReceipt(), { auto: false }),
     probeNetworkPrinter: () => probeTcpTarget(settings.networkPrinter?.host, settings.networkPrinter?.port || 9100),
     kickDrawer: () => openCashDrawer(),
     listTargets: async () => {
@@ -1348,7 +1340,7 @@ app.whenReady().then(async () => {
         heldCount: m.offlineSales?.held?.length || 0,
         updatePhase: upd.phase || "disabled",
         updateVersion: upd.version || "",
-        hasLastReceipt: !!lastSealedReceipt,
+        hasLastReceipt: !!lastReceipt(),
       };
     },
     checkUpdates: () => checkFromMenu?.(),

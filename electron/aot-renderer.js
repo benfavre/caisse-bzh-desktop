@@ -394,7 +394,40 @@
     return css;
   }
 
+  // The worker can emit the light register palette even in dark mode. Keep
+  // its original ARGB values as fallbacks so cached styles follow theme changes
+  // instantly, without filtering product photos or rewriting vendor assets.
+  const surfaces = {
+    "#fffbf7ee": "canvas", "#fffaf7ef": "canvas", "#fffffcf7": "canvas",
+    "#ffffffff": "panel", "#ffe7edf4": "well", "#ffefe9dc": "well",
+    "#fffff9e6": "well", "#ffecf0ee": "well", "#ffe4ddcc": "line",
+    "#ff102a43": "primary", "#ff0e1b28": "primary", "#ff1f4468": "primary",
+  };
+  const inks = {
+    "#ff0e1b28": "ink", "#ff0c2032": "ink", "#ff102a43": "ink",
+    "#ff1f4468": "ink", "#ff33475e": "ink", "#ff5e6b7a": "muted",
+    "#ff5e6b79": "muted", "#ff5e6f80": "muted", "#ff617185": "muted", "#ff597169": "muted",
+  };
+  const themedStyles = new WeakMap();
+  function themedStyle(style) {
+    if (!style || typeof style !== "object") return style;
+    if (themedStyles.has(style)) return themedStyles.get(style);
+    const background = style["background-color"];
+    const result = { ...style };
+    for (const [key, value] of Object.entries(style)) {
+      let role;
+      if (key === "background-color") role = surfaces[value];
+      if (key === "color" && background !== "#ffffc629") role = inks[value];
+      if (key.startsWith("border") && key.endsWith("color") &&
+          ["#ffe4ddcc", "#ffe8dcc5", "#ffdde5e0"].includes(value)) role = "line";
+      if (role) result[key] = "var(--pos-" + role + ", " + value + ")";
+    }
+    themedStyles.set(style, result);
+    return result;
+  }
+
   function applyStyle(el, styleObj, tag, attrs) {
+    styleObj = themedStyle(styleObj);
     const resolvedTag = tag || (el.tagName ? el.tagName.toLowerCase() : "");
     if (globalThis.__prismDomStyle && typeof globalThis.__prismDomStyle.applyPrismStyle === "function") {
       globalThis.__prismDomStyle.applyPrismStyle(el, styleObj, resolvedTag, attrs);

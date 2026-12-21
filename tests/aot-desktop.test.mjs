@@ -8,6 +8,7 @@ import { FrameDecoder } from "../electron/aot-frames.mjs";
 import { AotWorkerHost, resolveAotDir } from "../electron/aot-worker.mjs";
 import { MerchantBridge, ALLOWED_API_PATHS, ALLOWED_REGISTER_OPS } from "../electron/merchant-bridge.mjs";
 import { extractCustomerDisplayState } from "../electron/customer-display.mjs";
+import { registerAllowsUpdate } from "../electron/updater.mjs";
 import { DesktopRemoteSupport } from "../electron/remote-support.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -77,7 +78,12 @@ test("Compiled Perry AOT worker boots, adds baguette, and simulates Concert TPE"
     const baguetteIdx = findAction(f0.tree, "prod:baguette");
     assert.ok(baguetteIdx >= 0, "Expected prod:baguette action in AOT order screen");
 
-    const f1 = await host.dispatch({ index: baguetteIdx, page: f0.active || 0 });
+    const demo = { active: false };
+    assert.ok(registerAllowsUpdate(f0, demo, host));
+    const adding = host.dispatch({ index: baguetteIdx, page: f0.active || 0 });
+    assert.equal(registerAllowsUpdate(f0, demo, host), false, "queued keypress");
+    const f1 = await adding;
+    assert.equal(registerAllowsUpdate(f1, demo, host), false, "open basket");
     assert.ok(f1.checkpoint?.draft?.lines?.length >= 1, "Baguette should be added to draft ticket");
 
     const cents = await host.trainingCents();
@@ -105,6 +111,9 @@ test("Compiled Perry AOT worker boots, adds baguette, and simulates Concert TPE"
     assert.equal(frame.screen, "receipt");
     assert.ok(frame.checkpoint);
     assert.equal(frame.checkpoint.draft?.lines?.length ?? 0, 0);
+    assert.equal(registerAllowsUpdate(frame, demo, host), false, "receipt still on screen");
+    const next = await host.dispatch({ index: findAction(frame.tree, "receipt-new"), page: frame.active || 0 });
+    assert.ok(registerAllowsUpdate(next, demo, host));
   } finally {
     await host.close();
   }

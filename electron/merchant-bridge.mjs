@@ -74,6 +74,13 @@ function writeAtomic(file, data) {
   renameSync(tmp, file);
 }
 
+// Live frames omit checkpoints. Only a fresh register snapshot can establish
+// that both the shift and all saved tickets are closed.
+function registerIdle(state) {
+  return state?.shift === null && !!state.tickets && typeof state.tickets === "object" &&
+    !Array.isArray(state.tickets) && Object.keys(state.tickets).length === 0;
+}
+
 export class MerchantBridge {
   constructor({ dataDir, safeStorage, journal, offline = () => false, fetchImpl, onHostAction, onExportFile, onPrintReceipt, onConcertCharge, onStatusChange, onToast, log }) {
     this.dataDir = dataDir;
@@ -310,6 +317,7 @@ export class MerchantBridge {
     return {
       active: true,
       shopId: this.session.shop,
+      registerIdle: this.session.registerIdle === true,
       shopName: this.session.summary?.shop?.name || "",
       shops: this.session.summary?.shops || [],
       staffName: this.session.summary?.staff?.name || "",
@@ -431,6 +439,7 @@ export class MerchantBridge {
       state.context = mm[1];
     }
     state.shop = selected;
+    state.registerIdle = registerIdle(bootState);
     state.webOrders = boot.ext?.tillopt?.web?.href === "/app/web-commandes";
     state.allowed = new Set((boot.shops || []).map((x) => x.id).filter((id) => SHOP_RE.test(id)));
     state.allowed.add(selected);
@@ -815,7 +824,9 @@ export class MerchantBridge {
       }
       payload.terminal = payload.terminal || this.terminalId;
       const session = this.session;
+      session.registerIdle = false;
       const reply = await this.outbox.submit(payload, req.offlineTicket);
+      session.registerIdle = !!reply.j.ok && !reply.j.offline && !reply.j.offlineQueued && registerIdle(reply.j);
       if (reply.j.offlineReason) this.onToast?.(reply.j.offlineReason);
       if (reply.j.offline) this.onToast?.("Vente enregistrée hors ligne · " + reply.j.sale.provisional.no);
       if (reply.j.error === "sales_pending") this.onToast?.("Synchronisez les ventes avant la clôture.");
@@ -831,7 +842,7 @@ export class MerchantBridge {
       if (session === this.session && reply.j.ok && matchesReceipt(doc, reply.j, payload, session.shop)) {
         this.lastSealedPrint = doc;
         try {
-          await this.onPrintReceipt?.(doc, { auto: true, payload });
+          await this.onPrintReceipt?.(doc, { auto: true, payload, sale: reply.j.sale });
         } catch {
           this.onToast?.("Opération validée. Vérifiez l’imprimante avant de demander un duplicata.");
         }
