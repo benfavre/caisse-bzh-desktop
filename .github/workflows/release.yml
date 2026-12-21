@@ -141,6 +141,22 @@ jobs:
           chmod +x release/*.AppImage
           release/*.AppImage --appimage-extract > /dev/null
           xvfb-run -a node scripts/test-packaged.mjs squashfs-root/caisse-bzh
+      - name: Upgrade a disposable 2.1.0 installation after an interrupted download
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && (runner.os == 'Windows' || runner.os == 'Linux')
+        timeout-minutes: 10
+        shell: bash
+        env:
+          WINDOWS_TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          base=https://github.com/benfavre/caisse-bzh-desktop/releases/download/v2.1.0/caisse-bzh-2.1.0
+          if [[ "$RUNNER_OS" = Windows ]]; then
+            curl -fsSL --retry 3 "$base-win-x64.exe" -o stable.exe
+            node scripts/test-stable-upgrade.mjs stable.exe
+          else
+            curl -fsSL --retry 3 "$base-linux-x86_64.AppImage" -o stable.AppImage
+            xvfb-run -a node scripts/test-stable-upgrade.mjs stable.AppImage
+          fi
       - name: Verify update manifests and report package checksums
         run: node scripts/verify-release-files.mjs ${{ matrix.platform }}
       # Artifacts of this public repository are downloadable by other users.

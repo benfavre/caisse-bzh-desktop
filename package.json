@@ -46,7 +46,8 @@
   "devDependencies": {
     "electron": "^44.4.5",
     "electron-builder": "^26.15.3",
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.2",
+    "playwright-core": "1.60.0"
   },
   "overrides": {
     "electron-updater": {
