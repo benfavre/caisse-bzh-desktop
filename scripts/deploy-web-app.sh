@@ -102,6 +102,7 @@ REQUIRED_FILES=(
   "${WEB_DIST}/index.html"
   "${WEB_DIST}/caisse.json"
   "${WEB_DIST}/prism-web-worker.js"
+  "${WEB_DIST}/prism-dom-style.js"
   "${WEB_DIST}/web-bridge.js"
   "${WEB_DIST}/app.js"
   "${WEB_DIST}/aot-app.css"

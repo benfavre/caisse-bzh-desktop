@@ -1,1 +1,3 @@
 electron/vendor/offline-kernel.js -text
+
+electron/vendor/prism-runtime/* text eol=lf
