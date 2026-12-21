@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -67,7 +67,13 @@ function extractLinux(folder) {
   const cwd = join(dir, folder);
   mkdirSync(cwd);
   execFileSync(image, ["--appimage-extract"], { cwd, stdio: "ignore" });
-  return join(cwd, "squashfs-root");
+  const root = join(cwd, "squashfs-root");
+  if (process.env.CAISSE_TEST_SYSTEM_SANDBOX === "1") {
+    const helper = join(root, "chrome-sandbox");
+    rmSync(helper);
+    symlinkSync("/opt/google/chrome/chrome-sandbox", helper);
+  }
+  return root;
 }
 async function waitFor(read, description) {
   for (let i = 0; i < 300; i++) {
