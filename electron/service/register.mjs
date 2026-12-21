@@ -70,14 +70,14 @@ export async function registerService({ merchant, config, online, refresh, ended
       if (epoch !== generation) return;
       if (state && (state.accessDenied || state.training !== training || state.serviceDate !== boot.state.serviceDate)) return close();
       const before = hub.board.data;
-      hub.board.reconcile(state, merchant.statusSummary().pending);
+      await hub.reconcile(state, merchant.statusSummary().pending);
       if (state) {
         lastRegister = state;
         if (before !== hub.board.data) await publish(state);
       }
     } catch {
       if (!valid()) return close();
-      hub.board.reconcile(null);
+      await hub.reconcile(null).catch(() => {});
     } finally { reading = false; }
   }
   const saved = store.load();
@@ -93,7 +93,9 @@ export async function registerService({ merchant, config, online, refresh, ended
     return { drafts: register.pendingQueue || 0, sales: register.offlineSales?.pending?.length || 0,
       prints: printer?.queued || 0, checkPrinter: !!printer?.review };
   }
-  const hub = await startService({ boot, config, valid, saved, status, moveWeb: live && !training ? async change => {
+  const voter = config?.group && "replica/" + scope + "/" + config.group.index;
+  const replica = voter ? { scope: voter, ...merchant.serviceStore(voter, live, true) } : null;
+  const hub = await startService({ boot, config, replica, valid, saved, status, moveWeb: live && !training ? async change => {
       if (!valid() || !online()) throw Error("web");
       const reply = await merchant.handle({ op: "merchant/api", path: "/api/web-commandes", method: "POST", body: change });
       if (!valid() || !reply.data?.j?.ok) throw Error("web");

@@ -1,8 +1,26 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage } from "electron";
 import { fileURLToPath } from "node:url";
 import { discover } from "./network.mjs";
 import { connectStation } from "./station.mjs";
 
+import { readFileSync, writeFileSync, rmSync, renameSync } from "node:fs";
+import { join } from "node:path";
+
+const record = () => join(app.getPath("userData"), "service-device.bin");
+function remember(data) {
+  const path = record();
+  if (!data) return rmSync(path, { force: true });
+  if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") return;
+  writeFileSync(path + ".tmp", safeStorage.encryptString(JSON.stringify(data)), { flush: true, mode: 0o600 });
+  renameSync(path + ".tmp", path);
+}
+function resume() {
+  try {
+    const data = JSON.parse(safeStorage.decryptString(readFileSync(record())));
+    if (data.expires > Date.now()) return data;
+    remember(null);
+  } catch { /* Absent or sealed for another profile. */ }
+}
 const joinFile = new URL("./join.html", import.meta.url);
 let window, station, connecting = false;
 function trusted(event) {
@@ -10,12 +28,19 @@ function trusted(event) {
     event.senderFrame.url === joinFile.href;
 }
 
+ipcMain.handle("service:resume", (event, forget) => {
+  if (!trusted(event)) return false;
+  if (forget) remember(null);
+  return !!resume();
+});
 ipcMain.handle("service:discover", event => trusted(event) ? discover() : []);
 ipcMain.handle("service:join", async (event, data) => {
   if (!trusted(event) || connecting) return false;
   connecting = true;
   try {
-    const next = await connectStation(data);
+    const saved = data === null ? resume() : undefined;
+    const invitation = saved ? { ...saved.routes[0], key: saved.key } : data;
+    const next = await connectStation(invitation, { remembered: saved, remember });
     if (!trusted(event)) { next.close(); return false; }
     station = next;
     await window.loadURL(station.url);

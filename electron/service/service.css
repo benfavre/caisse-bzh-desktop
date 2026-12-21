@@ -65,3 +65,11 @@ dialog img {max-height:44vh;max-width:100%;object-fit:contain}
 .room {overflow:auto;max-height:430px}
 #tables.spatial {position:relative;display:block;background:#f9f6ef;border-radius:12px}
 #tables.spatial button {position:absolute;padding:4px}
+.staff { background:#e9f2fe; color:#204974; padding:.6rem; border-radius:.6rem; font-size:.94rem }
+#approval:not([hidden]) { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.8rem 4%; background:#fff0c1 }
+.timer { font-variant-numeric:tabular-nums; color:#30536a }
+#kds section.late { background:#fff2ec; border-color:#c84228 }
+.late .timer { color:#a62916 }
+#kds h3 { font-size:.92rem; color:#536b7d; margin:1.1rem 0 .2rem; border-top:1px solid #dfe6ea; padding-top:.7rem }
+#pairing { max-width:32rem; margin:2rem auto }
+#relay { font-size:.9rem; color:#506474; margin-bottom:1rem }

@@ -4,17 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Service partagé · caisse.bzh</title>
-  <link rel="stylesheet" href="/service.css">
+  <link rel="stylesheet" href="service.css">
 </head>
 <body>
   <header>
     <div><small>caisse.bzh / Service partagé</small><h1 id="shop">Connexion…</h1></div>
     <span id="peers"></span>
+    <button id="forget" hidden>Oublier cet appareil</button>
     <button id="manage" hidden>Wi-Fi et appareils</button>
     <button id="join" hidden>Associer un appareil</button>
 
   </header>
   <div id="status" role="status">Connexion à la caisse principale…</div>
+  <section id="pairing" hidden>
+    <h2>Rejoindre le service</h2>
+    <p>Scannez le QR de la caisse avec votre appareil photo ou collez le lien à usage unique.</p>
+    <label>Invitation<input type="password" id="url" autocomplete="off"></label>
+    <button class="primary" id="enter">Rejoindre</button>
+  </section>
+  <div id="approval" hidden></div>
   <div id="notice" role="alert"></div>
   <nav hidden><button id="floor">Salle</button><button id="kitchen">Cuisine</button>
     <button id="online">Commandes web</button><span id="sync"></span>
@@ -49,13 +57,14 @@
       <option value="cashier">Caisse</option><option value="manager">Responsable</option></select></label>
     <p id="rights"></p>
     <button class="primary" id="issue">Créer une invitation</button>
-    <button id="web-link">Invitation web</button>
+    <button id="web-link">Associer une tablette</button>
+    <p id="relay"></p>
     <h3>Appareils associés</h3>
     <div id="members"></div>
     <button id="revoke" hidden>Déconnecter tous les appareils</button>
     <button id="cancel">Fermer</button>
   </dialog>
   <dialog id="edit"></dialog>
-  <script src="/service.js"></script>
+  <script src="service.js"></script>
 </body>
 </html>

@@ -8,12 +8,12 @@ La version 2 exécute la caisse avec le moteur **PRISM Native AOT** compilé dan
 | --- | --- | --- | --- |
 | **[caisse.bzh/app](https://caisse.bzh/app)** | Console web PRISM SSR + îlots | Session navigateur | Déploiement continu serveur |
 | **[app.caisse.bzh](https://app.caisse.bzh/)** | PRISM Browser Web Worker (`export-web-app`) | IndexedDB + WebCrypto P-256 | Relais Bun sans état (`scripts/deploy-web-app.sh`) |
-| **Application de bureau (`2.2.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
+| **Application de bureau (`2.3.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
 | **Android (`bzh.caisse.android`)** | PRISM full-AOT (ARM64 JNI `.so`) | Keystore matériel + SQLite WAL signé | Google Play / [caisse.bzh/telecharger/android](https://caisse.bzh/telecharger/android) |
 
 ## Service partagé en préversion
 
-Ouvrez **Poste → Service partagé…** pour suivre des tickets, des tables et la préparation depuis plusieurs écrans. Sur un second poste, utilisez **Poste → Rejoindre un service…** et l’invitation Wi-Fi du poste principal. Pour une tablette dans un navigateur, prévoyez une adresse HTTPS de confiance. La commande `npm run demo:service` ouvre une caisse et une tablette de formation sur le même ordinateur. Consultez le [guide du service partagé](docs/service-partage.md) pour configurer le Wi-Fi et l’accès distant en HTTPS, puis tester une coupure internet.
+Ouvrez **Poste → Service partagé…** pour suivre des tickets, des tables et la préparation depuis plusieurs écrans. Sur un second poste, utilisez **Poste → Rejoindre un service…** et l’invitation Wi-Fi du poste principal. Sur tablette, scannez le QR web et faites valider le rôle en caisse. Prévoyez une adresse HTTPS de confiance. La reprise automatique exige trois caisses préconfigurées, dont au moins deux joignables. La commande `npm run demo:service` ouvre une caisse et une tablette de formation sur le même ordinateur. Consultez le [guide du service partagé](docs/service-partage.md) pour configurer le Wi-Fi et l’accès distant en HTTPS, puis tester une coupure internet.
 
 ## Encaisser pendant une coupure
 
@@ -64,6 +64,7 @@ npm run build:aot -- --compiler=bun-aot --runtime-mode=standalone
 # Tests unitaires, pont API, journal chiffré Electron & PWA, signatures Windows
 npm test
 npm run test:desktop              # deux lancements hors ligne (xvfb-run -a sous Linux headless)
+npm run test:shop                 # 10 000 ventes et 5 000 commandes avec pannes de caisses simulées
 npm run test:soak                 # 500 ventes de formation et 5 reprises avec un panier en cours
 npm run test:soak -- /chemin/vers/resources  # même scénario avec le moteur du poste installé
 
@@ -117,6 +118,8 @@ WINDOWS_CRT_DIR=/chemin/vers/Microsoft.VC143.CRT \
 ```
 
 ## Publier une version
+
+La [fiche de reprise 2.3.0](docs/preparation-2.3.0.md) distingue les essais internes et les étapes de publication restantes.
 
 1. Mettre à jour `version` dans `package.json` (`npm version patch --no-git-tag-version`) et rédiger `RELEASE_NOTES.md` en français simple (un titre `# caisse.bzh X.Y.Z ...` puis la liste des changements pour les utilisateurs, sans tiret cadratin).
 2. Exécuter `npm test`, ouvrir une PR et fusionner sur `main`.

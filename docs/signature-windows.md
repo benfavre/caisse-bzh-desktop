@@ -6,7 +6,7 @@ Pour l’installateur direct, attendre la validation de l’identité publique d
 
 Dans GitHub Actions, définir les secrets `WINDOWS_AZURE_TENANT_ID`, `WINDOWS_AZURE_CLIENT_ID` et `WINDOWS_AZURE_CLIENT_SECRET` pour l’identité de signature. Définir les variables `WINDOWS_SIGNING_PROFILE` (nom du profil) et `WINDOWS_SIGNING_PUBLISHER` (sujet complet du certificat, tel que le donne `Get-AuthenticodeSignature` sous Windows). Ne pas associer `WIN_CSC_LINK` à ce mode de signature.
 
-Dès qu’une des deux variables est renseignée, une configuration incomplète bloque la compilation Windows. Tant que les deux variables sont absentes, la chaîne de publication conserve son comportement antérieur et peut produire un installateur sans signature.
+Une configuration partielle bloque la compilation. Pour un certificat PFX à la place du profil Azure, utilisez les secrets `WIN_CSC_LINK` et `WIN_CSC_KEY_PASSWORD` avec `WINDOWS_SIGNING_PUBLISHER`, sans `WINDOWS_SIGNING_PROFILE`. Sur un tag de publication, le workflow impose `REQUIRE_WINDOWS_SIGNING=true`. Sans identité configurée, seuls les essais internes hors tag peuvent produire un installateur Windows non signé.
 
 Lancer **Desktop releases** en mode `verification_only` sur une branche avant de créer une étiquette de version. Contrôler les signatures et les horodatages de l’installateur, de l’application, du moteur PRISM et du programme de désinstallation. Le test vérifie aussi le sujet enregistré pour les futures mises à jour et l’intégrité du moteur après installation.
 

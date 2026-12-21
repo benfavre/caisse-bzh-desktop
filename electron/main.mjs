@@ -1244,6 +1244,7 @@ app.whenReady().then(async () => {
       if (savedCp) initEvent.restore = savedCp;
     }
     const frame = await aotWorker.dispatch(initEvent);
+    const resumeRoom = process.env.CAISSE_TILL_GROUP && process.env.CAISSE_SERVICE_RESUME === "1";
     if (cachedMerchant) {
       // Background SWR live refresh without blocking Frame 1
       merchant.refreshSavedLive().then((fresh) => {
@@ -1255,7 +1256,9 @@ app.whenReady().then(async () => {
             printerConfig: printerConfigSnapshot(),
           }).catch(() => {});
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => {
+        if (resumeRoom && merchant.active() && !service && win && !win.isDestroyed()) void openSharedService();
+      });
     }
     return {
       frame,

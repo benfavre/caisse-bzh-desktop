@@ -1,10 +1,46 @@
 (() => {
   const el = id => document.getElementById(id);
   const dialog = document.querySelector("dialog");
-  let key = location.hash.slice(1) || sessionStorage.getItem("service");
-  history.replaceState(null, "", "/");
+  const tablet = location.pathname === "/join/";
+  const storage = tablet ? localStorage : sessionStorage;
+  const slot = tablet ? "caisse.tablet" : "service";
+  const invitation = location.hash.slice(1);
+  let key = invitation || storage.getItem(slot);
+  history.replaceState(null, "", location.pathname);
+  if (tablet) {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "manifest.webmanifest";
+    document.head.append(link);
+    navigator.serviceWorker?.register("sw.js", { scope: "./" }).catch(() => {});
+  }
   let ws, info, state, selected, pending, filter = "", expiry, view = "floor";
-  let spatial = false;
+  let spatial = false, battery, retry, watchdog, lastSeen, turn = 0, route;
+  if (!invitation && key) {
+    try {
+      const queued = JSON.parse(sessionStorage.getItem(slot + ".pending"));
+      if (queued?.key === key) pending = queued.change;
+    } catch { /* No pending change. */ }
+  }
+  function clearPairing() {
+    if (storage.getItem(slot) === key) {
+      storage.removeItem(slot);
+      storage.removeItem(slot + ".lan");
+    }
+    sessionStorage.removeItem(slot + ".pending");
+    key = null;
+    pending = null;
+    clearTimeout(retry);
+  }
+  function presence() {
+    if (info && ws.readyState === WebSocket.OPEN)
+      ws.send(JSON.stringify({ op: "presence", id: view === "floor" ? selected : null, battery }));
+  }
+  navigator.getBattery?.().then(b => {
+    const update = () => { battery = Math.round(100 * b.level); presence(); };
+    b.addEventListener("levelchange", update);
+    update();
+  }).catch(() => {});
   const roles = { manager: "Responsable", kitchen: "Cuisine", waiter: "Service", cashier: "Caisse" };
   const cashier = () => ["manager", "cashier"].includes(info?.role);
   const rights = {
@@ -47,6 +83,7 @@
   }
   function choose(row) {
     selected = row.id;
+    presence();
     filter = "";
     render();
     if (innerWidth <= 740) el("detail").scrollIntoView();
@@ -55,6 +92,8 @@
     if (!info || pending || ws.readyState !== WebSocket.OPEN) return;
     el("notice").textContent = "";
     pending = { request: crypto.randomUUID(), op, id: row?.id, revision: row?.revision, ...extra };
+    if (op === "open") pending.baseNumber = state.number;
+    sessionStorage.setItem(slot + ".pending", JSON.stringify({ key, change: pending }));
     ws.send(JSON.stringify(pending));
     render();
   }
@@ -71,19 +110,32 @@
     root.replaceChildren();
     tickets.replaceChildren();
     tables.replaceChildren();
+    el("forget").hidden = !tablet || !info;
+    el("approval").hidden = !info?.requests?.length;
+    el("approval").replaceChildren();
     if (!state || !info) return;
+    if (info.owner) for (const request of info.requests || []) {
+      const title = node("strong", "Autoriser " + request.name + " ?");
+      const role = node("select", "");
+      for (const [id, label] of Object.entries(roles)) role.add(new Option(label, id));
+      role.value = request.role;
+      const decide = allow => ws.send(JSON.stringify({ op: "approve", id: request.id, role: role.value, allow }));
+      el("approval").append(title, role, button("Autoriser", () => decide(true), "primary"),
+        button("Refuser", () => decide(false)));
+    }
     el("shop").textContent = state.shop + (state.training ? " · Formation" : "");
     el("status").classList.toggle("warn", state.linked && !state.online);
     el("status").textContent = !state.linked ? "Démo partagée · aucune vente réelle" :
       state.online ? "Service connecté · encaissement sur la caisse principale" :
         "Service local actif · synchronisation au retour de la connexion";
+    if (state.host) el("status").textContent += " · Hôte " + state.host + " · Majorité active";
     if (info.owner) showDevices();
     el("floor").hidden = info.role === "kitchen";
     for (const id of ["floor", "kitchen", "online"]) el(id).classList.toggle("selected", id === view);
     el("online").textContent = "Commandes web · " + state.web.length;
     const queued = Math.max(state.drafts || 0, state.tickets.filter(t => t.transfer === "queued" || t.transfer === "sending").length);
     const review = state.tickets.filter(t => t.transfer === "review").length;
-    el("sync").textContent = [info.name, roles[info.role], info.route, new Date().toLocaleTimeString("fr-FR"),
+    el("sync").textContent = [info.name, roles[info.role], info.route || route, new Date().toLocaleTimeString("fr-FR"),
       (queued + state.webWaiting + (state.sales || 0)) + " en attente", review ? review + " à vérifier" : "",
       state.prints ? state.prints + " impression(s)" + (state.checkPrinter ? " à vérifier" : " en file") : ""].filter(Boolean).join(" · ");
     if (view !== "floor") return kitchen();
@@ -122,6 +174,8 @@
       return;
     }
     root.append(node("h2", label(row) + " · " + stages[row.stage]));
+    const staff = (state.editing || []).filter(p => p.id === row.id).map(p => p.name);
+    if (staff.length) root.append(node("p", "Sur ce ticket · " + staff.join(", "), "staff"));
     const editable = !row.transfer && row.stage === "open";
     const item = (product, delta) => edit("item", row, { product: product.id, lineId: product.lineId, delta });
     for (const i of row.items) {
@@ -247,10 +301,19 @@
   }
   function kitchen() {
     const root = el("kds");
-    function card(title, stage, items, next, advance) {
+    function card(title, stage, items, next, advance, since) {
       const box = node("section", "", stage);
       box.append(node("small", stages[stage] || "Reçue"), node("h2", title));
-      for (const i of items) {
+      if (since) {
+        const clock = node("strong", "", "timer");
+        clock.dataset.since = since;
+        box.append(clock);
+      }
+      const courses = { starter: "Entrées", main: "Plats", dessert: "Desserts", drink: "Boissons", drinks: "Boissons" };
+      let previous;
+      for (const i of [...items].sort((a, b) => courseRank(a) - courseRank(b))) {
+        if (i.course && i.course !== previous) box.append(node("h3", courses[i.course] || i.course));
+        previous = i.course;
         box.append(node("p", i.qty + " × " + i.name));
         if (i.note) box.append(node("p", i.note, "note"));
       }
@@ -259,7 +322,7 @@
     }
     if (view === "kitchen") for (const t of state.tickets) {
       if (!t.items.length || t.stage === "served") continue;
-      card(label(t), t.stage, t.items, labels[t.stage], () => edit("advance", t));
+      card(label(t), t.stage, t.items, labels[t.stage], () => edit("advance", t), t.preparingAt || t.openedAt);
     }
     for (const t of state.web) {
       const action = t.next === "collected" ? "Retirée" : stages[t.next];
@@ -268,11 +331,24 @@
           if (confirm("Confirmer cette étape auprès de la boutique en ligne ?")) edit("web", t);
         });
     }
+    clocks();
     if (!root.childElementCount) root.append(node("p", "Aucune commande en cours."));
   }
+  function courseRank(item) {
+    return ({ drink: 0, drinks: 0, starter: 1, main: 2, dessert: 3 })[item.course] ?? 4;
+  }
+  function clocks() {
+    for (const timer of document.querySelectorAll(".timer")) {
+      const elapsed = Math.max(0, Math.floor((Date.now() - Number(timer.dataset.since)) / 1000));
+      const late = elapsed >= 900 && !timer.parentElement.classList.contains("ready");
+      timer.parentElement.classList.toggle("late", late);
+      timer.textContent = (late ? "En retard · " : "") + Math.floor(elapsed / 60) + " min " + String(elapsed % 60).padStart(2, "0") + " s";
+    }
+  }
+  setInterval(clocks, 1000);
   function invite(wifi) {
     el("devices").close();
-    ws.send(JSON.stringify({ op: "invite", role: el("role").value, name: el("name").value, wifi }));
+    ws.send(JSON.stringify({ op: "invite", role: el("role").value, name: el("name").value, wifi, tablet: !wifi || (!info.lan && !info.localOnly) }));
     el("role").value = "waiter";
     el("name").value = "";
     el("role").onchange();
@@ -286,11 +362,14 @@
         ws.send(JSON.stringify({ op: "lan", host: nic.host }));
       }));
     }
-    el("web-link").hidden = !info.lan || info.localOnly;
+    el("web-link").hidden = info.localOnly;
+    el("relay").textContent = info.localOnly ? "Accès tablette HTTPS non configuré." :
+      state.relayReady ? "Relais tablette connecté" : info.relay ? "Relais tablette indisponible" : "Accès tablette par HTTPS";
+    el("web-link").disabled = !!info.relay && !state.relayReady;
     el("members").replaceChildren();
     for (const m of info.devices) {
       const entry = node("div", "", "row");
-      entry.append(node("span", [m.name, roles[m.role], m.connected ? "En ligne" : "Hors ligne",
+      entry.append(node("span", [m.name, roles[m.role], m.connected ? "En ligne" : "Hors ligne", Number.isInteger(m.battery) ? m.battery + " %" : "Batterie inconnue",
         new Date(m.lastSync).toLocaleTimeString("fr-FR")].join(" · ")),
         button("Retirer", () => ws.send(JSON.stringify({ op: "revoke", id: m.id }))));
       el("members").append(entry);
@@ -298,33 +377,71 @@
     if (!info.devices.length) el("members").append(node("p", "Aucun appareil associé."));
   }
 
+  let invitationUsed = !!invitation;
   function connect() {
+    el("pairing").hidden = !tablet || !!key;
     if (!key) { el("status").textContent = "Demandez un nouveau lien à la caisse."; return; }
-    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/events");
+    let local = [];
+    if (tablet && !invitationUsed) {
+      try {
+        local = JSON.parse(storage.getItem(slot + ".lan") || "[]")
+          .filter(value => { const url = new URL(value); return url.protocol === "https:" && url.origin === value; });
+      } catch { local = []; }
+    }
+    const choices = navigator.onLine ? [location.origin, ...local] : [...local, location.origin];
+    const target = choices[turn++ % choices.length];
+    const direct = target !== location.origin;
+    route = tablet ? (direct ? "Wi-Fi" : "Web") : location.protocol === "https:" ? "Web" : "Local";
+    ws = new WebSocket(target.replace(/^http/, "ws") + (tablet && !direct ? "/join/events" : "/events"));
+    let approving = false;
+    lastSeen = Date.now();
+    watchdog = setInterval(() => {
+      if (Date.now() - lastSeen > (info ? 18000 : approving ? 130000 : 8500)) ws.close();
+      else if (info && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ op: "ping" }));
+    }, 4000);
     ws.onopen = () => ws.send(JSON.stringify({ key }));
     ws.onmessage = event => {
+      lastSeen = Date.now();
       const m = JSON.parse(event.data);
+      if (m.type === "waiting") {
+        el("status").textContent = "En attente de l’accord de la caisse · " + m.name;
+        approving = true;
+        return;
+      }
       if (m.type === "welcome") {
         info = m;
         if (info.role === "kitchen") view = "kitchen";
         key = m.key;
-        sessionStorage.setItem("service", key);
+        invitationUsed = false;
+        storage.setItem(slot, key);
+        if (tablet) {
+          storage.setItem(slot + ".lan", JSON.stringify(m.tabletRoutes || []));
+          turn = direct ? 0 : 1;
+        }
+        presence();
         if (pending) ws.send(JSON.stringify(pending));
       } else if (m.type === "state") {
         state = m.snapshot;
         if (dialog.open && m.count > info.count) dialog.close();
         info.count = m.count;
         info.devices = m.devices || [];
+        info.requests = m.requests || [];
+        if (info.requests.length) {
+          dialog.close();
+          el("devices").close();
+        }
         info.lan = m.lan;
         el("peers").textContent = m.count === 1 ? "1 appareil associé" : m.count + " appareils associés";
         render();
       } else if (m.type === "ack" && pending?.request === m.request) {
         const opened = state.tickets.find(t => t.id === m.opened);
         pending = null;
+        sessionStorage.removeItem(slot + ".pending");
         if (opened) choose(opened);
         else render();
       } else if (m.type === "error") {
         pending = null;
+        sessionStorage.removeItem(slot + ".pending");
         if (m.snapshot) state = m.snapshot;
         el("notice").textContent = errors[m.reason] || "Modification refusée. Vérifiez le ticket sur la caisse.";
         render();
@@ -339,6 +456,7 @@
       }
     };
     ws.onclose = e => {
+      clearInterval(watchdog);
       info = state = null;
       for (const d of document.querySelectorAll("dialog")) d.close();
       el("shop").textContent = "Service partagé";
@@ -347,16 +465,35 @@
       render();
       el("status").classList.add("warn");
       el("peers").textContent = "";
-      if (e.code === 4003) {
-        sessionStorage.removeItem("service");
-        key = null;
+      el("sync").textContent = "";
+      if (e.code === 4001) {
+        el("status").textContent = "Cette association est ouverte dans une autre fenêtre.";
+      } else if (!key || e.code === 4003) {
+        clearPairing();
+        el("pairing").hidden = !tablet;
         el("status").textContent = "Lien expiré ou accès révoqué. Demandez un nouveau lien.";
       } else {
-        el("status").textContent = "Caisse principale inaccessible · reconnexion…";
-        setTimeout(connect, 1500);
+        el("status").textContent = "Hors ligne · recherche d’une caisse…" + (pending ? " · 1 modification en attente" : "");
+        retry = setTimeout(connect, 1500);
       }
     };
   }
+  el("enter").onclick = () => {
+    try {
+      const url = new URL(el("url").value.trim());
+      if (url.origin !== location.origin || url.pathname !== "/join/" || !/^#[\w-]{43}$/.test(url.hash)) throw Error();
+      key = url.hash.slice(1);
+      invitationUsed = true;
+      el("url").value = "";
+      connect();
+    } catch { el("notice").textContent = "Vérifiez votre lien d’association."; }
+  };
+  el("forget").onclick = () => {
+    if (confirm("Oublier cette association sur la tablette ?")) {
+      clearPairing();
+      ws.close();
+    }
+  };
   el("join").onclick = () => invite(true);
   el("layout").onclick = () => { spatial = !spatial; render(); };
   el("manage").onclick = () => { showDevices(); el("devices").showModal(); };
@@ -365,7 +502,7 @@
   el("web-link").onclick = () => invite(false);
   el("role").onchange = () => { el("rights").textContent = rights[el("role").value]; };
   el("role").onchange();
-  for (const id of ["floor", "kitchen", "online"]) el(id).onclick = () => { view = id; render(); };
+  for (const id of ["floor", "kitchen", "online"]) el(id).onclick = () => { view = id; presence(); render(); };
   el("revoke").onclick = () => {
     if (confirm("Déconnecter tous les appareils associés ?")) ws.send(JSON.stringify({ op: "revoke" }));
   };

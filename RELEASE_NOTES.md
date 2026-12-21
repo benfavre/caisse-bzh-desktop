@@ -1,3 +1,12 @@
+# caisse.bzh 2.3.0 pour Windows x64 · aperçu interne non signé
+
+- Trois caisses configurées peuvent se relayer pendant le service. Si le poste actif s’arrête, les deux autres reprennent les tables, les tickets et la préparation dès qu’elles s’accordent.
+- Scannez le QR de la tablette et validez son rôle en caisse. Sur un appareil associé, rouvrez la salle sans rescanner pendant douze heures. L’accès web et les chemins de secours locaux nécessitent une configuration HTTPS.
+- Voyez qui consulte un ticket. En cuisine, suivez les plats par service, le temps de préparation et les retards à partir de quinze minutes.
+- Vérifiez les transmissions interrompues directement en caisse. Un envoi incertain reste signalé jusqu’à confirmation et le nouveau poste ne le renvoie pas.
+
+Pour les essais, utilisez une boutique fictive. Le [guide du service partagé](docs/service-partage.md) détaille les conditions de reprise et les limites de la préversion.
+
 # caisse.bzh 2.2.0 pour Windows x64 · essai interne non signé
 
 - Associez plusieurs postes sur un réseau privé et confiez à chacun un rôle en salle, en cuisine ou en caisse. L’accès web nécessite une adresse HTTPS configurée sur le poste principal.

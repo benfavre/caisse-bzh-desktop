@@ -710,7 +710,7 @@ export class MerchantBridge {
     this.onStatusChange?.(this.statusSummary());
   }
 
-  serviceStore(scope, live) {
+  serviceStore(scope, live, strict = false) {
     const id = createHash("sha256").update(scope).digest("hex");
     const file = path.join(this.dataDir, "service-" + id + ".bin");
     if (live && (!this.safeStorage?.isEncryptionAvailable?.() || this.safeStorage.getSelectedStorageBackend?.() === "basic_text"))
@@ -732,6 +732,8 @@ export class MerchantBridge {
             copies.push({ source, bytes, data, seq: value.generation || 0 });
           } catch { /* Recover only from a valid copy for this service. */ }
         }
+        // A voter must never forget a promise by falling back to an older copy.
+        if (strict && !copies.some(c => c.source === file)) throw Error("Réplique à vérifier");
         const best = copies.sort((a, b) => b.seq - a.seq)[0];
         if (!best) throw Error("Service indisponible");
         generation = best.seq;

@@ -1,6 +1,6 @@
 {
   "name": "caisse-bzh-desktop",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "type": "module",
   "description": "caisse.bzh — la caisse qui suit tout votre service (application de bureau)",
@@ -30,7 +30,10 @@
     "test:desktop": "node scripts/test-desktop.mjs",
     "test:web": "electron tests/web-offline-smoke.mjs",
     "test:shop": "node scripts/test-virtual-shop.mjs",
-    "test:soak": "node scripts/test-register-soak.mjs"
+    "test:soak": "node scripts/test-register-soak.mjs",
+    "test:takeover": "node scripts/test-takeover.mjs",
+    "start:relay": "node scripts/tablet-relay.mjs",
+    "prepare:tills": "node scripts/prepare-tills.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",

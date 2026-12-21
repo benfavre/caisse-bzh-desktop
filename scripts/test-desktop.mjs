@@ -11,9 +11,10 @@ try {
     ["tests/aot-workstation-smoke.mjs"],
     ["tests/aot-workstation-smoke.mjs", "--restart"],
     ["tests/service-smoke.mjs"],
+    ["tests/tablet-smoke.mjs"],
   ]) {
     execFileSync(electron, args, {
-      env: { ...process.env, SMOKE_PROFILE: profile },
+      env: { ...process.env, CAISSE_TILL_GROUP: "", CAISSE_JOIN_ORIGIN: "", CAISSE_TABLET_ROUTES: "", CAISSE_SERVICE_ORIGIN: "", SMOKE_PROFILE: profile },
       stdio: "inherit",
       timeout: 60000,
     });

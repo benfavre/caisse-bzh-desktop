@@ -4,7 +4,7 @@ const cents = v => Math.round(v * 100);
 const validPrice = n => Number.isFinite(n) && n >= 0 && n <= 999999;
 export function catalogue(establishment) {
   return establishment.menu.filter(p => p?.id && !p.disabled && !p.hidden && validPrice(p.price)).map(p => ({
-    id: p.id, name: clip(p.name), cents: cents(p.price),
+    id: p.id, name: clip(p.name), course: clip(establishment.categories?.find(c => c.id === p.catId)?.course || p.course || "main"), cents: cents(p.price),
     variants: (p.variants || []).map(v => ({
       id: v.id, name: clip(v.name), cents: validPrice(v.price ?? p.price) ? cents(v.price ?? p.price) : null,
     })),
@@ -39,6 +39,6 @@ export function quotation(menu, selection) {
     }
   }
   if (mods.length !== requested.length || new Set(mods).size !== mods.length) throw Error("modifiers");
-  return { id, name: names.join(" · "), cents: amount, variantId: variant?.id, mods,
+  return { id, course: product.course, name: names.join(" · "), cents: amount, variantId: variant?.id, mods,
     note: String(selection.note || "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 140) };
 }
