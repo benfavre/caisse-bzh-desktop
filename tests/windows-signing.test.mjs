@@ -99,3 +99,44 @@ test("Windows accepts a real timestamped executable and rejects another publishe
     assert.match(result.stdout, /Verified signed and timestamped/);
     assert.match(result.stdout, /Both signature rejection checks passed/);
   });
+
+test("a public Windows release cannot silently omit the publisher or signing credentials", () => {
+  const required = { REQUIRE_WINDOWS_SIGNING: "true" };
+  assert.notEqual(config(required).status, 0);
+  assert.notEqual(config({ ...required, WIN_CSC_LINK: "private.pfx" }).status, 0);
+  const publisher = "CN=Sample Publisher, O=Sample Publisher, C=FR";
+  const cert = config({ ...required, WIN_CSC_LINK: "private.pfx", WINDOWS_SIGNING_PUBLISHER: publisher });
+  assert.equal(cert.status, 0, cert.stderr);
+  const { win } = JSON.parse(cert.stdout);
+  assert.equal(win.forceCodeSigning, true);
+  assert.equal(win.signtoolOptions.publisherName, publisher);
+  assert.equal(win.verifyUpdateCodeSignature, true);
+});
+
+test("packaging requires both x64 runtime libraries beside the Windows worker", async t => {
+  const appOutDir = await mkdtemp(join(tmpdir(), "caisse-crt-"));
+  t.after(() => rm(appOutDir, { recursive: true, force: true }));
+  const target = join(appOutDir, "resources", "aot");
+  await mkdir(target, { recursive: true });
+  const pack = () => spawnSync(process.execPath, ["-e", `
+    require("./scripts/windows-runtime.cjs")({
+      electronPlatformName: "win32", appOutDir: process.env.WINDOWS_CRT_DIR,
+    });
+  `], { cwd: root, encoding: "utf8", env: { ...process.env, WINDOWS_CRT_DIR: appOutDir } });
+  const dll = Buffer.alloc(96);
+  dll.writeUInt32LE(64, 60);
+  dll.writeUInt32LE(0x4550, 64);
+  dll.writeUInt16LE(0x8664, 68);
+  await writeFile(join(appOutDir, "vcruntime140.dll"), dll);
+  assert.match(pack().stderr, /ENOENT/);
+  const x86 = Buffer.from(dll);
+  x86.writeUInt16LE(0x14c, 68);
+  await writeFile(join(appOutDir, "vcruntime140_1.dll"), x86);
+  assert.match(pack().stderr, /Expected Microsoft x64 runtime/);
+  await writeFile(join(appOutDir, "vcruntime140_1.dll"), dll);
+  const result = pack();
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ["vcruntime140.dll", "vcruntime140_1.dll"]) {
+    assert.deepEqual(await readFile(join(target, name)), dll);
+  }
+});

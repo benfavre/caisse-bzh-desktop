@@ -333,6 +333,7 @@ export class MerchantBridge {
       allowed: new Set((cached.boot?.shops || []).map((x) => x.id).filter(Boolean).concat(cached.shopId)),
       expiresAtMs: saved.expiresAtMs || Date.now() + 28 * 86400_000,
       summary: cached.summary,
+      webOrders: cached.boot.ext?.tillopt?.web?.href === "/app/web-commandes",
       ready: true,
       offlineCached: true,
     };
@@ -430,6 +431,7 @@ export class MerchantBridge {
       state.context = mm[1];
     }
     state.shop = selected;
+    state.webOrders = boot.ext?.tillopt?.web?.href === "/app/web-commandes";
     state.allowed = new Set((boot.shops || []).map((x) => x.id).filter((id) => SHOP_RE.test(id)));
     state.allowed.add(selected);
 
@@ -697,6 +699,20 @@ export class MerchantBridge {
   signOut() {
     this.clearSavedSession();
     this.onStatusChange?.(this.statusSummary());
+  }
+
+  async readWebOrders() {
+    const session = this.session;
+    if (!session?.ready || !session.shop) return null;
+    // Do not feed background errors or cookie changes into payment recovery.
+    const res = await this.#send({ ...session }, "/api/web-commandes", { headers: { Accept: "application/json" } });
+    if (this.session !== session || res.status !== 200) return null;
+    const feed = JSON.parse(res.text);
+    if (!feed?.ok || feed.shop?.id !== session.shop) return null;
+    // A click on a notification must not hit the old offline GET snapshot.
+    const key = JSON.stringify([session.shop, session.staffId || session.summary?.staff?.id || "", "/api/web-commandes"]);
+    this.getCache.set(key, { reply: { status: 200, j: feed }, at: Date.now() });
+    return feed;
   }
 
   trySync(req) {

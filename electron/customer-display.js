@@ -7,7 +7,7 @@ function render(state) {
   $("shop").textContent = state.shopName || "caisse.bzh";
   $("idleTitle").textContent = state.shopName || "Bienvenue";
 
-  const isCart = state.mode === "cart" && Array.isArray(state.lines) && state.lines.length > 0;
+  const isCart = state.mode === "cart" && Array.isArray(state.lines);
   const isThanks = state.mode === "thanks" && state.lastSale;
   $("idle").classList.toggle("hidden", isCart || isThanks);
   $("thanks").classList.toggle("hidden", !isThanks);
@@ -17,6 +17,7 @@ function render(state) {
   if (isCart) {
     const box = $("lines");
     box.replaceChildren();
+    if (!state.lines.length) box.textContent = "Votre achat";
     for (const l of state.lines) {
       const row = document.createElement("div");
       row.className = "line";

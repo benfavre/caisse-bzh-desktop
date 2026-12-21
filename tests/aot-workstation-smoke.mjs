@@ -34,6 +34,8 @@ async function run() {
   await until(() => js(`!!document.querySelector('${selector}')`), "training catalogue");
   assert.match(win.webContents.getURL(), /^file:/);
   assert.equal(await js("typeof window.require"), "undefined");
+  const fonts = await js(`Promise.all([...document.fonts].map(async face => (await face.load()).family))`);
+  assert.deepEqual(fonts.sort(), ["Instrument Sans", "JetBrains Mono", "Unbounded"]);
   if (!process.argv.includes("--restart")) {
     await js(`document.querySelector('${selector}').click()`);
   }

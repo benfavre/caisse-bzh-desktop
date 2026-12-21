@@ -103,10 +103,11 @@ node scripts/verify-windows-update.mjs          # vérifie release/ après build
 node scripts/verify-windows-update.mjs --live   # vérifie GitHub Releases après publication
 ```
 
-Pour construire un installateur Windows depuis Linux :
+Le paquet Windows embarque les bibliothèques Microsoft `vcruntime140.dll` et `vcruntime140_1.dll` à côté de `prism-worker.exe`. Sur Windows, le build recherche les redistribuables x64 fournis par Visual Studio avec les outils C++. Pour indiquer leur emplacement ou construire depuis Linux, définissez `WINDOWS_CRT_DIR` sur le répertoire contenant les deux DLL x64 signées par Microsoft.
 
 ```sh
-ELECTRON_BUILDER_CACHE="$(mktemp -d)" node scripts/build-win-linux.cjs
+WINDOWS_CRT_DIR=/chemin/vers/Microsoft.VC143.CRT \
+  ELECTRON_BUILDER_CACHE="$(mktemp -d)" node scripts/build-win-linux.cjs
 ```
 
 ## Publier une version
@@ -125,7 +126,7 @@ Dans **Actions -> Desktop releases**, lancez le workflow sur une branche (seuls 
 ## Signature des binaires
 
 - **macOS (obligatoire sur les tags) :** Developer ID + notarisation Apple + contrôle Gatekeeper via les secrets `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. `npm ci` applique `scripts/fix-macos-keychain.cjs` pour le trousseau temporaire d’electron-builder.
-- **Windows (Azure Trusted Signing ou certificat Authenticode) :** configuré via les variables `WINDOWS_SIGNING_PROFILE`, `WINDOWS_SIGNING_PUBLISHER` et les secrets `WINDOWS_AZURE_TENANT_ID`, `WINDOWS_AZURE_CLIENT_ID`, `WINDOWS_AZURE_CLIENT_SECRET` (ou `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD`). Le workflow vérifie les signatures Authenticode de l’installateur et du worker PRISM embarqué avant publication.
+- **Windows (obligatoire sur les tags)** — Renseignez `WINDOWS_SIGNING_PUBLISHER` avec le sujet complet du certificat. Pour Azure, définissez `WINDOWS_SIGNING_PROFILE` et les secrets `WINDOWS_AZURE_TENANT_ID`, `WINDOWS_AZURE_CLIENT_ID`, `WINDOWS_AZURE_CLIENT_SECRET`. Pour un certificat Authenticode PFX, utilisez uniquement les secrets `WIN_CSC_LINK` et `WIN_CSC_KEY_PASSWORD` avec le même champ éditeur. Le workflow vérifie les signatures de l’installateur, de l’application, du worker PRISM, du désinstalleur et des DLL Microsoft avant publication. Réservez les builds non signés aux essais internes.
 - **Linux :** conservez l’AppImage dans un dossier accessible en écriture pour permettre les mises à jour automatiques.
 
 Le suivi complet des comptes, signatures et certificats est maintenu dans [docs/publication-et-signatures.md](docs/publication-et-signatures.md).
