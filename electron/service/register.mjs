@@ -1,10 +1,11 @@
+import { catalogue, quotation } from "./catalogue.mjs";
 import { sampleService } from "./board.mjs";
 import { startService } from "./hub.mjs";
 
 // A companion can only edit a service ticket. The cashier can explicitly hand
 // it off once, through the ordinary shop-scoped draft queue. There is no
 // payment, refund, print or hardware operation on the companion protocol.
-export async function registerService({ merchant, config, online, refresh, ended }) {
+export async function registerService({ merchant, config, online, refresh, ended, printerStatus }) {
   const session = merchant.session;
   const live = merchant.active();
   const cached = live ? merchant.loadCachedBoot() : null;
@@ -36,10 +37,12 @@ export async function registerService({ merchant, config, online, refresh, ended
     // Give the offline till a complete draft. All price and tax fields come
     // from the till's own catalogue. The register reprices the draft on sync.
     const { menu, categories } = boot.establishment;
+    const choices = catalogue(boot.establishment);
     const lines = ticket.lines.map(line => {
       const item = menu.find(p => p.id === line.itemId);
       const category = categories?.find(c => c.id === item.catId);
-      return { ...line, name: item.name, unit: item.price, vat: category?.vat ?? 0.1, course: category?.course ?? "main" };
+      const quote = quotation(choices, { ...line, product: item.id });
+      return { ...line, name: quote.name, unit: quote.cents / 100, vat: category?.vat ?? 0.1, course: category?.course ?? "main" };
     });
     generation++;
     let reply;
@@ -83,7 +86,21 @@ export async function registerService({ merchant, config, online, refresh, ended
   for (const ticket of saved?.tickets || []) {
     if (ticket.transfer === "sending") ticket.transfer = "review";
   }
-  const hub = await startService({ boot, config, valid, saved, submit: live ? submit : null,
+  function status() {
+    if (!live) return {};
+    const printer = printerStatus?.();
+    const register = merchant.statusSummary();
+    return { drafts: register.pendingQueue || 0, sales: register.offlineSales?.pending?.length || 0,
+      prints: printer?.queued || 0, checkPrinter: !!printer?.review };
+  }
+  const hub = await startService({ boot, config, valid, saved, status, moveWeb: live && !training ? async change => {
+      if (!valid() || !online()) throw Error("web");
+      const reply = await merchant.handle({ op: "merchant/api", path: "/api/web-commandes", method: "POST", body: change });
+      if (!valid() || !reply.data?.j?.ok) throw Error("web");
+      const fresh = await merchant.readWebOrders();
+      if (!valid()) throw Error("scope");
+      return fresh;
+    } : undefined, submit: live ? submit : null,
     persist(data) {
       // A late reply from a closed window must not overwrite work in its successor.
       if (!valid()) throw Error("scope");
@@ -93,5 +110,7 @@ export async function registerService({ merchant, config, online, refresh, ended
   const timer = setInterval(sync, 15000);
   timer.unref();
   void sync();
-  return { ...hub, close, sync, valid };
+  return { ...hub, close, sync, valid, updateWeb(feed) {
+    if (live && !training && valid() && feed?.shop?.id === session.shop) hub.board.web.accept(feed);
+  } };
 }

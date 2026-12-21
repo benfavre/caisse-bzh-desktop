@@ -36,6 +36,10 @@ import {
   exportableSettings,
   importableSettings,
 } from "./printing.mjs";
+import { PrintQueue } from "./print-queue.mjs";
+import { joinService, closeStation, stationActive } from "./service/companion.mjs";
+import { healthLine } from "./service/health.mjs";
+import { windowsStorageReady } from "./windows-storage.mjs";
 import { registerService } from "./service/register.mjs";
 import { serviceConfig } from "./service/hub.mjs";
 import { WebOrderWatcher } from "./web-orders.mjs";
@@ -126,7 +130,7 @@ function sendToast(msg) {
 }
 
 function openHostModal(name) {
-  if (name === "pin") service?.close();
+  if (name === "pin") { service?.close(); closeStation(); }
   if (win && !win.isDestroyed()) win.webContents.send("aot:modal", String(name || ""));
 }
 
@@ -284,7 +288,7 @@ async function openSharedService() {
   try {
     const config = serviceConfig();
     service = await registerService({
-      merchant, config, online: () => net.isOnline(),
+      merchant, config, online: () => net.isOnline(), printerStatus: () => activePrintQueue()?.status(),
       ended: () => {
         service = null;
         if (serviceWindow && !serviceWindow.isDestroyed()) serviceWindow.destroy();
@@ -317,7 +321,7 @@ async function openSharedService() {
 }
 
 function canInstall() {
-  if (service || startingService) return false;
+  if (service || startingService || stationActive() || activePrintQueue()?.running) return false;
   if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
   return registerAllowsUpdate(currentFrame, merchant?.statusSummary(), aotWorker, remoteSupport?.active);
 }
@@ -443,6 +447,66 @@ async function printDemo(parent = win, pdf = false, pattern = null) {
   }
 }
 
+const printQueues = new Map();
+function printScope() {
+  const session = merchant?.session;
+  return session?.ready && session.shop ? "receipts/" + session.shop + "/" + !!session.training : "";
+}
+function activePrintQueue() { return printQueues.get(printScope()); }
+function queueForTill() {
+  const scope = printScope();
+  if (!scope) return null;
+  if (printQueues.has(scope)) return printQueues.get(scope);
+  const queue = new PrintQueue({
+    scope, store: merchant.serviceStore(scope, true),
+    send: async ({ target, bytes }) => {
+      if (printScope() !== scope) return { sent: false, error: "offline" };
+      if (target.host) {
+        const printer = settings.networkPrinter;
+        if (!printer?.enabled || printer.host !== target.host || (printer.port || 9100) !== target.port)
+          return { sent: false, error: "changed" };
+        return hwExchange({ ...target, data: bytes, read: 0, timeoutMs: 5000 }, { store: targets, approve: approveTarget });
+      }
+      if (settings.printer !== target.printer) return { sent: false, error: "changed" };
+      return spoolRaw({ printer: target.printer, data: bytes }, { listPrinters: printersList });
+    },
+    changed: info => {
+      if (printScope() !== scope) return;
+      if (info.review) sendToast("Impression à vérifier dans Poste → Impressions en attente.");
+      else if (info.state === "waiting") sendToast("Imprimante indisponible. Reprise automatique en attente.");
+      else if (!info.queued) sendToast("File d’impression terminée.");
+    },
+  });
+  printQueues.set(scope, queue);
+  return queue;
+}
+async function resumePrinting() {
+  try { await queueForTill()?.drain(); }
+  catch { sendToast("File d’impression indisponible. Vérifiez le stockage."); }
+}
+async function showPrintQueue() {
+  let queue;
+  try { queue = queueForTill(); } catch { sendToast("File d’impression illisible."); return; }
+  const info = queue?.status();
+  if (!info?.queued) { sendToast("Aucune impression en attente."); return; }
+  const review = info.state === "review";
+  const answer = await dialog.showMessageBox(win, { type: "warning", defaultId: 0, cancelId: 0,
+    message: info.queued + " impression(s) en attente",
+    detail: review ? "Vérifiez la sortie et le journal. Archiver retire le premier travail sans réimpression. Demandez ensuite un duplicata si nécessaire."
+      : "La reprise automatique concerne les tickets dont aucun octet n’a été envoyé.",
+    buttons: ["Fermer", review ? "Archiver après vérification" : "Réessayer"] });
+  if (answer.response !== 1 || queue !== activePrintQueue()) return;
+  try {
+    if (review) queue.reviewed(info.first);
+    await resumePrinting();
+  } catch { sendToast("Vérifiez le stockage de la file d’impression."); }
+}
+function serviceHealth() {
+  return healthLine({ version: app.getVersion(), online: net.isOnline(), service: service?.diagnostics(),
+    print: activePrintQueue()?.status(), register: merchant?.statusSummary(), worker: aotWorker?.started,
+    update: controller?.snapshot()?.phase });
+}
+
 async function printSealedReceipt(printDoc, { auto = false, payload, sale } = {}) {
   if (!printDoc) {
     if (!auto) sendToast("Aucun ticket scellé récent à imprimer");
@@ -466,6 +530,26 @@ async function printSealedReceipt(printDoc, { auto = false, payload, sale } = {}
 
   const netP = settings.networkPrinter;
   const forceConfirm = auto && settings.receiptAutoPrint === "ask";
+  const lan = netP?.enabled && netP.host;
+  if (printDoc.shopId === merchant?.session?.shop && printDoc.source?.hash && merchant?.active()) {
+    const id = printDoc.source.hash + "/" + printDoc.source.seq;
+    if (!auto && activePrintQueue()?.data.jobs.some(job => job.id === id)) {
+      sendToast("Ce ticket figure déjà dans les impressions en attente.");
+      return { ok: false, error: "pending" };
+    }
+    if (auto && !forceConfirm && (lan || (settings.printer && printDoc.escposBase64))) {
+      try {
+        const queue = queueForTill();
+        const target = lan ? { host: netP.host, port: netP.port || 9100 } : { printer: settings.printer };
+        queue.enqueue({ id, target, bytes: lan ? thermalReceipt(printDoc, netP.width) : printDoc.escposBase64 });
+        await queue.drain();
+        return { ok: true, queued: queue.data.jobs.some(j => j.id === id) };
+      } catch {
+        sendToast("Vérifiez le ticket et le stockage avant de demander un duplicata.");
+        return { ok: false, error: "storage" };
+      }
+    }
+  }
   if (!forceConfirm && netP?.enabled && netP.host) {
     const data = thermalReceipt(printDoc, netP.width);
     const r = await hwExchange(
@@ -820,6 +904,8 @@ async function buildMenu() {
       submenu: [
         preferenceItem(),
         { label: "Service partagé…", click: openSharedService },
+        { label: "Rejoindre un service…", click: () => joinService(win) },
+        { label: "Impressions en attente…", click: showPrintQueue },
         { type: "separator" },
         { label: "Lancer au démarrage de l'ordinateur", type: "checkbox", checked: autostartSupported() && settings.autostart, enabled: autostartSupported(), click: (item) => savePreference("autostart", item.checked) },
         { label: "Garder l'écran allumé", type: "checkbox", checked: settings.keepAwake, click: (item) => savePreference("keepAwake", item.checked) },
@@ -991,6 +1077,12 @@ app.whenReady().then(async () => {
     return new Response(buf, { headers: { "Content-Type": "font/ttf", "Cache-Control": "public, max-age=31536000" } });
   });
 
+  if (process.platform === "win32" && !await windowsStorageReady(app.getPath("userData"), safeStorage)) {
+    dialog.showErrorBox("caisse.bzh — Stockage sécurisé indisponible",
+      "Windows n’a pas pu initialiser le coffre du poste. Vérifiez le profil et l’espace disque, puis relancez l’application.");
+    app.quit();
+    return;
+  }
   targets = new TargetStore(path.join(app.getPath("userData"), "hw-targets.json"));
   journal = createJournal({ dir: path.join(app.getPath("userData"), "offline-journal"), safeStorage });
 
@@ -1042,6 +1134,7 @@ app.whenReady().then(async () => {
     merchant,
     enabled: () => settings.notifications,
     online: () => net.isOnline(),
+    update: feed => service?.updateWeb(feed),
     alert: (count, session) => {
       const text = count === 1 ? "Nouvelle commande web" : count + " nouvelles commandes web";
       sendToast(text);
@@ -1055,6 +1148,11 @@ app.whenReady().then(async () => {
   });
   // The watcher throttles requests to 30 s from login, independent of app startup.
   setInterval(() => { void webOrders.poll(); }, 5_000).unref();
+  setInterval(() => {
+    if (merchant.active()) void resumePrinting();
+    if (remoteSupport?.active && remoteSupport.peerConnected && !remoteSupport.masked && !win?.isDestroyed())
+      win?.webContents.send("rs:overlay", { type: "health", text: serviceHealth() });
+  }, 10000).unref();
 
   aotWorker = new AotWorkerHost({
     workerBin: aotPaths.workerBin,
@@ -1114,7 +1212,11 @@ app.whenReady().then(async () => {
       const [width, height] = win.getContentSize();
       return { width, height };
     },
-    onState: (st) => win && !win.isDestroyed() && win.webContents.send("rs:state", st),
+    onState: st => {
+      if (win && !win.isDestroyed()) win.webContents.send("rs:state", {
+        ...st, health: st.active && st.peerConnected && !st.masked ? serviceHealth() : "",
+      });
+    },
     onOverlayEvent: (ev) => win && !win.isDestroyed() && win.webContents.send("rs:overlay", ev),
     onToast: sendToast,
     log,
@@ -1440,6 +1542,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   service?.close();
+  closeStation();
   remoteSupport?.stop(true);
   aotWorker?.close();
   if (customerWin && !customerWin.isDestroyed()) customerWin.destroy();

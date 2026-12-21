@@ -1,11 +1,12 @@
 // Retain only order keys in memory. An initial load, reconnect to the same
 // queue or change of operator must never announce an entire order history.
 export class WebOrderWatcher {
-  constructor({ merchant, online, enabled, alert }) {
+  constructor({ merchant, online, enabled, alert, update }) {
     this.merchant = merchant;
     this.online = online;
     this.enabled = enabled;
     this.alert = alert;
+    this.update = update;
     this.reset();
   }
 
@@ -32,6 +33,7 @@ export class WebOrderWatcher {
       const feed = await this.merchant.readWebOrders();
       if (this.session !== session || this.merchant.session !== session ||
           (!session.webOrders && !this.enabled()) || !feed?.ok || feed.shop?.id !== session.shop) return;
+      this.update?.(feed, session);
       if (feed.paired === false) {
         this.seen = null;
         this.nextPoll = now + 5 * 60_000;

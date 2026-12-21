@@ -715,15 +715,39 @@ export class MerchantBridge {
     const file = path.join(this.dataDir, "service-" + id + ".bin");
     if (live && (!this.safeStorage?.isEncryptionAvailable?.() || this.safeStorage.getSelectedStorageBackend?.() === "basic_text"))
       throw Error("Le coffre du système est requis pour le service partagé.");
+    const backup = file + ".backup";
+    let generation = 0;
     return {
       load: () => {
-        if (!existsSync(file)) return null;
-        const bytes = readFileSync(file);
-        const data = live ? this.#decryptJson(bytes) : JSON.parse(bytes.toString("utf8"));
-        if (!data || data.scope !== scope) throw Error("Service indisponible");
-        return data;
+        const choices = [file, backup].filter(f => existsSync(f));
+        if (!choices.length) return null;
+        const copies = [];
+        for (const source of choices) {
+          try {
+            const bytes = readFileSync(source);
+            const value = live ? this.#decryptJson(bytes) : JSON.parse(bytes.toString("utf8"));
+            if (value?.scope !== scope) continue;
+            const data = value.version === 2 ? value.data : value;
+            if (data?.scope !== scope) continue;
+            copies.push({ source, bytes, data, seq: value.generation || 0 });
+          } catch { /* Recover only from a valid copy for this service. */ }
+        }
+        const best = copies.sort((a, b) => b.seq - a.seq)[0];
+        if (!best) throw Error("Service indisponible");
+        generation = best.seq;
+        if (best.source !== file) {
+          writeAtomic(file, best.bytes);
+          this.onToast?.("Service restauré depuis la sauvegarde locale.");
+        }
+        return best.data;
       },
-      save: data => writeAtomic(file, live ? this.#encryptJson(data) : JSON.stringify(data)),
+      save: data => {
+        if (data.scope !== scope) throw Error("scope");
+        const value = { version: 2, scope, data, generation: ++generation };
+        const bytes = live ? this.#encryptJson(value) : JSON.stringify(value);
+        writeAtomic(file, bytes);
+        writeAtomic(backup, bytes);
+      },
     };
   }
 

@@ -1,5 +1,6 @@
 // Exercise the real compiled worker without connecting a merchant or a device.
 // Pass the packaged resources directory to exercise an installed worker.
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { AotWorkerHost, resolveAotDir } from "../electron/aot-worker.mjs";
@@ -9,7 +10,9 @@ const resourcesPath = resolve(process.argv[2] || ".");
 const aot = resolveAotDir({ appPath: resourcesPath, resourcesPath, isPackaged: true });
 assert.ok(aot, "Compile the register or pass the packaged resources directory");
 const host = new AotWorkerHost(aot);
-let frame;
+const sales = Number(process.argv[3] || 500);
+assert.ok(Number.isInteger(sales) && sales >= 1 && sales <= 10000);
+let frame, restarts = 0;
 const ids = new Set();
 
 function findAction(node, name) {
@@ -31,13 +34,19 @@ async function press(name) {
 try {
   await host.setViewport(1280, false);
   frame = await host.dispatch({ tab: 0, trainingTools: true });
-  for (let sale = 1; sale <= 500; sale++) {
+  for (let sale = 1; sale <= sales; sale++) {
     await press("prod:baguette");
     const id = frame.checkpoint.draft.id;
     assert.ok(id && !ids.has(id), "Duplicate training ticket");
     ids.add(id);
     if (sale % 100 === 0) {
       const restore = JSON.parse(JSON.stringify(frame.checkpoint));
+      restarts++;
+      if (process.send && restarts % 2 === 0) {
+        const exited = once(host.child, "exit");
+        host.child.kill();
+        await exited;
+      }
       await host.close();
       await host.setViewport(sale % 200 ? 1024 : 1920, sale % 200 !== 0);
       frame = await host.dispatch({ tab: 0, trainingTools: true, restore });
@@ -52,9 +61,10 @@ try {
     assert.equal(frame.checkpoint.current.cents, sale * cents);
     assert.equal(frame.checkpoint.draft, null);
     await press("receipt-new");
-    if (!(sale % 50)) console.log(sale, "training sales verified,", frame.checkpoint.current.cents, "cents");
+    if (!process.send && !(sale % 50)) console.log(sale, "training sales verified,", frame.checkpoint.current.cents, "cents");
   }
-  console.log("PASS", ids.size, "unique tickets, 5 in-basket restarts");
+  if (process.send) process.send({ ids: [...ids], restarts, cents: sales * 130 });
+  else console.log("PASS", ids.size, "unique tickets,", restarts, "in-basket restarts");
 } finally {
   await host.close();
 }

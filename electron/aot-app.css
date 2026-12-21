@@ -561,3 +561,6 @@ body.dark :is(.host-tabs, .host-btn-sec, .host-field input, .host-field select, 
     column-gap: 4px !important;
   }
 }
+
+#rs-health { position:fixed; z-index:999998; top:50px; right:12px; width:min(440px,90vw); padding:16px; background:#102a43; color:white; border:1px solid #fff; border-radius:12px; pointer-events:none; font:600 16px/1.6 system-ui,sans-serif }
+#rs-health[hidden], #rs-health-toggle[hidden] {display:none!important}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rejoindre un service · caisse.bzh</title>
+<link rel="stylesheet" href="service.css">
+</head><body>
+<header><div><small>caisse.bzh / Poste secondaire</small><h1>Rejoindre le service</h1></div></header>
+<div id="status" role="status">Recherche sur le réseau local…</div>
+<main class="join"><section>
+<h2>Scanner une invitation</h2>
+<p>Sur la caisse principale, activez le Wi-Fi et choisissez « Associer un appareil ».</p>
+<div class="actions"><button id="camera" class="primary">Scanner le QR</button><button id="stop" hidden>Arrêter</button></div>
+<video hidden muted playsinline></video>
+<label>Ou collez l’invitation complète<input id="invite" type="password" autocomplete="off"></label>
+<div class="actions"><button id="paste">Rejoindre</button></div>
+</section>
+<section>
+<h2>Caisses à proximité</h2><button id="scan">Actualiser</button>
+<div id="found"></div>
+<p>Vérifiez que l’empreinte est identique à celle affichée sur la caisse avant de saisir le code.</p>
+<label>Code à usage unique<input id="code" maxlength="12" type="password" autocomplete="off"></label>
+<div class="actions"><button id="go" class="primary">Connexion Wi-Fi</button></div>
+</section></main>
+<script src="../../node_modules/jsqr/dist/jsQR.js"></script>
+<script src="join.js"></script>
+</body></html>

@@ -8,12 +8,12 @@ La version 2 exécute la caisse avec le moteur **PRISM Native AOT** compilé dan
 | --- | --- | --- | --- |
 | **[caisse.bzh/app](https://caisse.bzh/app)** | Console web PRISM SSR + îlots | Session navigateur | Déploiement continu serveur |
 | **[app.caisse.bzh](https://app.caisse.bzh/)** | PRISM Browser Web Worker (`export-web-app`) | IndexedDB + WebCrypto P-256 | Relais Bun sans état (`scripts/deploy-web-app.sh`) |
-| **Application de bureau (`2.0.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
+| **Application de bureau (`2.2.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
 | **Android (`bzh.caisse.android`)** | PRISM full-AOT (ARM64 JNI `.so`) | Keystore matériel + SQLite WAL signé | Google Play / [caisse.bzh/telecharger/android](https://caisse.bzh/telecharger/android) |
 
 ## Service partagé en préversion
 
-Ouvrez **Poste → Service partagé…** pour suivre des tickets, des tables et la préparation depuis plusieurs écrans. La commande `npm run demo:service` ouvre une caisse et une tablette de formation sur le même ordinateur. Consultez le [guide du service partagé](docs/service-partage.md) pour configurer le Wi-Fi et l’accès distant en HTTPS, puis tester une coupure internet.
+Ouvrez **Poste → Service partagé…** pour suivre des tickets, des tables et la préparation depuis plusieurs écrans. Sur un second poste, utilisez **Poste → Rejoindre un service…** et l’invitation Wi-Fi du poste principal. Pour une tablette dans un navigateur, prévoyez une adresse HTTPS de confiance. La commande `npm run demo:service` ouvre une caisse et une tablette de formation sur le même ordinateur. Consultez le [guide du service partagé](docs/service-partage.md) pour configurer le Wi-Fi et l’accès distant en HTTPS, puis tester une coupure internet.
 
 ## Encaisser pendant une coupure
 
