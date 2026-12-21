@@ -17,10 +17,16 @@ try {
   # NSIS requires an unquoted /D option at the very end.
   $installer = Start-Process $setup -ArgumentList "/S /D=$folder" -Wait -PassThru
   if ($installer.ExitCode -ne 0) { throw "Installer exit code $($installer.ExitCode)" }
-  foreach ($file in 'caisse.bzh.exe', 'resources/app.asar', 'resources/app-update.yml', 'resources/aot/prism-worker.exe', 'resources/aot/caisse.json') {
+  foreach ($file in 'caisse.bzh.exe', 'resources/app.asar', 'resources/app-update.yml', 'resources/aot/prism-worker.exe', 'resources/aot/caisse.json', 'resources/aot/vcruntime140.dll', 'resources/aot/vcruntime140_1.dll') {
     $expected = Get-FileHash (Join-Path 'release/win-unpacked' $file)
     $actual = Get-FileHash (Join-Path $folder $file)
     if ($expected.Hash -ne $actual.Hash) { throw "Installed file does not match the build: $file" }
+  }
+  foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll') {
+    $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $folder "resources/aot/$name")
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') {
+      throw "Invalid Microsoft runtime signature on $name"
+    }
   }
   if (!(Test-Path $uninstall)) { throw 'Missing NSIS uninstaller.' }
   if ($env:WINDOWS_SIGNING_PUBLISHER) {

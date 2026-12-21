@@ -98,6 +98,7 @@ jobs:
           APPLE_ID: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          REQUIRE_WINDOWS_SIGNING: ${{ runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
           REQUIRE_MAC_SIGNING: ${{ runner.os == 'macOS' && env.VERIFY_ONLY != 'true' && 'true' || 'false' }}
       - name: Verify Windows update metadata
         if: runner.os == 'Windows'

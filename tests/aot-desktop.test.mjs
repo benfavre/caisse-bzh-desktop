@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { FrameDecoder } from "../electron/aot-frames.mjs";
 import { AotWorkerHost, resolveAotDir } from "../electron/aot-worker.mjs";
 import { MerchantBridge, ALLOWED_API_PATHS, ALLOWED_REGISTER_OPS } from "../electron/merchant-bridge.mjs";
+import { extractCustomerDisplayState } from "../electron/customer-display.mjs";
 import { DesktopRemoteSupport } from "../electron/remote-support.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,8 +83,28 @@ test("Compiled Perry AOT worker boots, adds baguette, and simulates Concert TPE"
     const cents = await host.trainingCents();
     assert.ok(cents > 0, `Expected positive trainingCents, got ${cents}`);
 
+    assert.equal(extractCustomerDisplayState(f1).totalCents, cents);
     const sim = await host.simulateConcert(cents, 0);
     assert.equal(sim.state, "approved");
+
+    const retired = host.child;
+    await host.close();
+    await host.setViewport(1280, false);
+    const restored = await host.dispatch({ tab: 0, trainingTools: true, restore: f1.checkpoint });
+    assert.notEqual(retired, host.child);
+    assert.ok(host.started);
+    assert.equal(extractCustomerDisplayState(restored).totalCents, cents);
+    assert.equal(await host.trainingCents(), cents);
+
+    let frame = restored;
+    for (const action of ["topay", "pm:cash", "cash-ok", "settle"]) {
+      const index = findAction(frame.tree, action);
+      assert.ok(index >= 0, action);
+      frame = await host.dispatch({ index, page: frame.active || 0 });
+    }
+    assert.equal(frame.screen, "receipt");
+    assert.ok(frame.checkpoint);
+    assert.equal(frame.checkpoint.draft?.lines?.length ?? 0, 0);
   } finally {
     await host.close();
   }

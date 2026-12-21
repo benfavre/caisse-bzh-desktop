@@ -104,6 +104,7 @@ export class AotWorkerHost {
     this.child = child;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
+      if (child !== this.child) return;
       this.stdoutBuf += chunk;
       let idx;
       while ((idx = this.stdoutBuf.indexOf("\n")) !== -1) {
@@ -126,16 +127,21 @@ export class AotWorkerHost {
       const msg = String(d).trim();
       if (msg) this.log.warn("aot-worker stderr", msg.slice(0, 400));
     });
-    child.on("exit", (code, signal) => {
-      const err = new Error(`AOT worker exited (code=${code}, signal=${signal})`);
+    const fail = err => {
+      // A late exit or final reply from a retired worker must never complete
+      // or reject an RPC that belongs to its replacement.
+      if (child !== this.child) return;
       while (this.waiters.length) this.waiters.shift().reject(err);
-      if (this.child === child) this.child = null;
+      this.child = null;
       this.started = false;
       if (!this.closed) {
-        this.log.error("aot-worker unexpected exit", code, signal);
+        this.log.error("aot-worker unexpected exit", err.message);
         this.onError?.(err);
       }
-    });
+    };
+    child.on("error", fail);
+    child.stdin.on("error", fail);
+    child.on("exit", (code, signal) => fail(new Error(`AOT worker exited (code=${code}, signal=${signal})`)));
   }
 
   #rpc(msg) {
@@ -278,6 +284,10 @@ export class AotWorkerHost {
 
   async close() {
     this.closed = true;
+    this.started = false;
+    this.epoch++;
+    this.asyncIds.clear();
+    while (this.waiters.length) this.waiters.shift().reject(new Error("AOT worker closed"));
     const child = this.child;
     this.child = null;
     if (!child) return;

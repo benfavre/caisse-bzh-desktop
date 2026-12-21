@@ -30,7 +30,8 @@
     "test:web": "electron tests/web-offline-smoke.mjs"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "electron": "^44.4.5",

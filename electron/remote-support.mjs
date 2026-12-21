@@ -6,6 +6,7 @@
 // automatic password masking, and in-window sendInputEvent() control.
 
 import os from "node:os";
+import WebSocket from "ws";
 
 export const REMOTE_SUPPORT_ORIGIN = "https://manage.inklura.fr";
 
@@ -61,13 +62,19 @@ export class DesktopRemoteSupport {
     this.onState?.(this.snapshot());
   }
 
-  async start(allowControl = false) {
+  start(allowControl = false) {
+    this.starting ??= this.#start(allowControl).finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  async #start(allowControl) {
     if (this.active) return { ok: true, ...this.snapshot() };
     const { width, height } = this.getWindowSize?.() || { width: 1280, height: 800 };
     const deviceName = `${os.hostname()} (${process.platform} ${process.arch})`;
     try {
       const res = await fetch(`${this.origin}/api/manage/prism-remote-support`, {
         method: "POST",
+        signal: AbortSignal.timeout(12_000),
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
           action: "create",
@@ -95,10 +102,12 @@ export class DesktopRemoteSupport {
       this.agentColor = "#0369a1";
       this.iceServers = [];
       this.frameSeq = 0;
-      this.#connectSocket();
-      this.#emitState();
+      if (!this.sessionId || !this.code || !this.tabletToken) throw new Error("Session incomplète");
+      await this.#connectSocket();
+      if (!this.active) throw new Error("Session interrompue");
       return { ok: true, ...this.snapshot() };
     } catch (err) {
+      await this.stop(true);
       this.log.warn("remote-support start failed", err.message);
       this.onToast?.(`Assistance impossible : ${err.message}`);
       return { ok: false, error: err.message };
@@ -108,7 +117,17 @@ export class DesktopRemoteSupport {
   #connectSocket() {
     const wsOrigin = this.origin.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://");
     const url = `${wsOrigin}${this.wsPath}?mode=remote-support&session=${encodeURIComponent(this.sessionId)}&role=tablet&token=${encodeURIComponent(this.tabletToken)}`;
-    const ws = new WebSocket(url);
+    // Manage checks the application origin before admitting the tablet.
+    const ws = new WebSocket(url, { origin: this.origin, handshakeTimeout: 10_000 });
+    let ready;
+    const handshake = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Le support ne répond pas")), 12_000);
+      ready = () => { clearTimeout(timer); resolve(); };
+      ws.once("close", () => {
+        clearTimeout(timer);
+        reject(new Error("Connexion au support interrompue"));
+      });
+    });
     this.ws = ws;
     ws.addEventListener("open", () => {
       if (!this.active || this.ws !== ws) return;
@@ -128,18 +147,19 @@ export class DesktopRemoteSupport {
       if (!this.active || this.ws !== ws) return;
       const text = String(ev.data || "");
       if (text === "pong") return;
-      this.#handleMessage(text);
+      this.#handleMessage(text, ready);
     });
     ws.addEventListener("close", () => {
       if (this.ws !== ws) return;
       if (this.active) {
         this.onToast?.("Connexion d'assistance interrompue");
-        this.stop(false);
+        this.stop(true);
       }
     });
     ws.addEventListener("error", () => {
       this.log.warn("remote-support ws error");
     });
+    return handshake;
   }
 
   #sendWs(type, data = {}) {
@@ -194,13 +214,14 @@ export class DesktopRemoteSupport {
     }
   }
 
-  #handleMessage(raw) {
+  #handleMessage(raw, ready) {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     const type = String(msg?.type || "");
     const data = msg?.data && typeof msg.data === "object" ? msg.data : {};
 
     if (type === "rs_ready") {
+      ready();
       this.iceServers = Array.isArray(data.iceServers) ? data.iceServers : [];
       this.peerConnected = !!data.peerPresent;
       if (data.agent) {
@@ -260,7 +281,7 @@ export class DesktopRemoteSupport {
     } else if (type === "rs_request_frame") {
       if (!this.masked) this.#captureFallbackFrame();
     } else if (type === "rs_control") {
-      if (this.controlGranted && !this.masked) this.#injectControl(data);
+      if (this.peerConnected && this.controlGranted && !this.masked) this.#injectControl(data);
     } else if (type === "rs_ended") {
       this.onToast?.("Assistance terminée par le support");
       this.stop(false);
@@ -271,7 +292,9 @@ export class DesktopRemoteSupport {
     if (this.capturing || !this.win || this.win.isDestroyed() || this.masked) return;
     this.capturing = true;
     try {
+      const socket = this.ws;
       const img = await this.win.webContents.capturePage();
+      if (this.masked || !this.peerConnected || this.ws !== socket || !this.active) return;
       const orig = img.getSize();
       if (!orig.width || !orig.height) return;
       const maxSide = 720;
@@ -372,8 +395,9 @@ export class DesktopRemoteSupport {
     this.#emitState();
 
     if (notifyPeer && sid && tok) {
-      fetch(`${this.origin}/api/manage/prism-remote-support`, {
+      await fetch(`${this.origin}/api/manage/prism-remote-support`, {
         method: "POST",
+        signal: AbortSignal.timeout(5_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "end", sessionId: sid, role: "tablet", token: tok }),
       }).catch(() => {});

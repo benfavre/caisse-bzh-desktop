@@ -1357,7 +1357,12 @@
         card.querySelector("#rs-cancel").onclick = closeModal;
         card.querySelector("#rs-go").onclick = async () => {
           const allow = card.querySelector('input[name="rs-mode"]:checked')?.value === "control";
+          card.querySelector("#rs-go").disabled = true;
           const res = await api.remoteSupportStart(allow);
+          if (!card.isConnected || modalEl.classList.contains("hidden")) {
+            if (res?.ok) await api.remoteSupportStop();
+            return;
+          }
           if (res?.ok) {
             latestRemoteState = res;
             openRemoteSupportModal();
@@ -1468,7 +1473,9 @@
     if (!overlayState.raf) overlayState.raf = requestAnimationFrame(drawOverlay);
   }
 
+  let rtcGeneration = 0;
   function stopWebRtc() {
+    rtcGeneration++;
     try { rtcPc?.close(); } catch {}
     rtcPc = null;
     if (rtcStream) {
@@ -1479,10 +1486,11 @@
 
   async function startWebRtc(iceServers) {
     stopWebRtc();
+    const generation = rtcGeneration;
     try {
       const sourceId = await api.remoteSupportMediaSource();
-      if (!sourceId) return;
-      rtcStream = await navigator.mediaDevices.getUserMedia({
+      if (!sourceId || generation !== rtcGeneration) return;
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
           mandatory: {
@@ -1494,11 +1502,16 @@
           },
         },
       });
+      if (generation !== rtcGeneration) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      rtcStream = stream;
       rtcPc = new RTCPeerConnection({ iceServers: Array.isArray(iceServers) ? iceServers : [] });
       updatePrivacyMask();
       for (const track of rtcStream.getVideoTracks()) rtcPc.addTrack(track, rtcStream);
       rtcPc.onicecandidate = (ev) => {
-        if (ev.candidate?.candidate) {
+        if (generation === rtcGeneration && ev.candidate?.candidate) {
           api.remoteSupportSignal({
             type: "rtc_ice",
             candidate: ev.candidate.candidate,
@@ -1508,13 +1521,16 @@
         }
       };
       rtcPc.onconnectionstatechange = () => {
+        if (generation !== rtcGeneration) return;
         api.remoteSupportSignal({ type: "rtc_state", state: rtcPc?.connectionState || "closed" });
       };
       const offer = await rtcPc.createOffer();
+      if (generation !== rtcGeneration) return;
       await rtcPc.setLocalDescription(offer);
+      if (generation !== rtcGeneration) return;
       api.remoteSupportSignal({ type: "rtc_offer", sdp: offer.sdp });
     } catch {
-      stopWebRtc();
+      if (generation === rtcGeneration) stopWebRtc();
     }
   }
 
@@ -1536,6 +1552,8 @@
         closeModal();
       }
     } else {
+      if (modalEl.querySelector("#rs-stop")) closeModal();
+      rsBannerText.textContent = "";
       stopWebRtc();
     }
   });
@@ -1554,7 +1572,7 @@
       overlayState.ripples = [];
       overlayState.annotations = [];
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-      if (ev.type === "stop") stopWebRtc();
+      stopWebRtc();
     } else if (ev.type === "start_webrtc") {
       startWebRtc(ev.iceServers);
     } else if (ev.type === "rtc_answer" && rtcPc && ev.sdp) {

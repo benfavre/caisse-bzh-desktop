@@ -36,6 +36,7 @@ import {
   exportableSettings,
   importableSettings,
 } from "./printing.mjs";
+import { WebOrderWatcher } from "./web-orders.mjs";
 import { extractCustomerDisplayState } from "./customer-display.mjs";
 import { createLogger } from "./log.mjs";
 import { desktopDistribution } from "./distribution.mjs";
@@ -79,6 +80,7 @@ let lastSealedReceipt = null;
 let lastSaleSummary = null;
 let idleLockTriggered = false;
 let workerRecovering = false;
+let webOrders;
 
 if (process.platform === "win32" && !process.windowsStore) app.setAppUserModelId("bzh.caisse.desktop");
 
@@ -172,10 +174,18 @@ function startPageTabAct(startPage) {
   return null;
 }
 
-function pushCustomerDisplay() {
+async function pushCustomerDisplay() {
   if (!customerWin || customerWin.isDestroyed()) return;
   const m = merchant?.statusSummary() || {};
-  const payload = extractCustomerDisplayState(currentFrame, {
+  const frame = currentFrame;
+  // Live registers omit the replayable checkpoint. Ask the same worker for
+  // its current ticket amount without forwarding merchant data to the display.
+  const liveTotalCents = m.active && frame && !frame.checkpoint && aotWorker?.started
+    ? await aotWorker.trainingCents().catch(() => 0) : 0;
+  if (frame !== currentFrame || !customerWin || customerWin.isDestroyed() ||
+      m.shopId !== merchant?.statusSummary()?.shopId) return;
+  const payload = extractCustomerDisplayState(frame, {
+    liveTotalCents,
     shopName: m.active ? (m.shopName || m.shopId || "caisse.bzh") : "caisse.bzh",
     theme: currentTheme,
     lastSale: lastSaleSummary,
@@ -591,6 +601,7 @@ async function savePreference(key, value) {
   if (key === "kiosk") win?.setKiosk(settings.kiosk);
   if (key === "zoom") win?.webContents.setZoomFactor(settings.zoom);
   if (key === "theme") applyTheme();
+  if (key === "notifications") void webOrders?.poll();
   if (key === "trayEnabled") syncTray();
   pushPrefsToRenderer();
   pushHardwareConfigToWorker();
@@ -601,7 +612,7 @@ async function savePreference(key, value) {
 async function restartAotWorker() {
   if (!aotWorker) return { ok: false };
   try {
-    aotWorker.close();
+    await aotWorker.close();
     const [w] = win && !win.isDestroyed() ? win.getContentSize() : [1366];
     await aotWorker.setViewport(w || 1366, currentTheme === "dark");
     const tpeConfig = merchant.loadTpeConfig();
@@ -618,7 +629,7 @@ async function restartAotWorker() {
       const cp = merchant.loadTrainingCheckpoint();
       if (cp) initEv.restore = cp;
     }
-    await aotWorker.dispatch(initEv);
+    if (!await aotWorker.dispatch(initEv)) throw Error("Aucune réponse du moteur AOT");
     sendToast("Moteur AOT redémarré");
     return { ok: true };
   } catch (e) {
@@ -982,8 +993,29 @@ app.whenReady().then(async () => {
       const reply = r.reply ? Buffer.from(r.reply, "base64").toString("latin1") : "";
       return { ok: r.ok, sent: r.sent, reply, error: r.error || "" };
     },
-    onStatusChange: () => buildMenu(),
+    onStatusChange: () => {
+      void webOrders?.poll();
+      return buildMenu();
+    },
   });
+
+  webOrders = new WebOrderWatcher({
+    merchant,
+    enabled: () => settings.notifications,
+    online: () => net.isOnline(),
+    alert: (count, session) => {
+      const text = count === 1 ? "Nouvelle commande web" : count + " nouvelles commandes web";
+      sendToast(text);
+      notify("caisse.bzh", text, () => {
+        if (merchant.session !== session || !win || win.isDestroyed()) return;
+        focusTill();
+        if (!["order", "floor", "waiting"].includes(currentFrame?.screen)) return;
+        aotWorker.dispatch({ openModule: "/app/pos/online-orders" }).catch(() => sendToast("Ouvrez les commandes web"));
+      });
+    },
+  });
+  // The watcher throttles requests to 30 s from login, independent of app startup.
+  setInterval(() => { void webOrders.poll(); }, 5_000).unref();
 
   aotWorker = new AotWorkerHost({
     workerBin: aotPaths.workerBin,
@@ -1094,6 +1126,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("aot:resize", async (event, vp) => {
+    if (!win || win.isDestroyed() || event.sender.isDestroyed() || aotWorker?.closed) return null;
     trustedRenderer(event);
     await aotWorker.setViewport(vp?.width || 1366, !!vp?.dark);
     return await aotWorker.dispatch({});
