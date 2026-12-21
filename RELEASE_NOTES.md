@@ -1,26 +1,21 @@
-# caisse.bzh 2.3.0 pour Windows x64 · aperçu interne non signé
+# caisse.bzh 2.3.0 pour Windows, macOS et Linux
 
-- Trois caisses configurées peuvent se relayer pendant le service. Si le poste actif s’arrête, les deux autres reprennent les tables, les tickets et la préparation dès qu’elles s’accordent.
-- Scannez le QR de la tablette et validez son rôle en caisse. Sur un appareil associé, rouvrez la salle sans rescanner pendant douze heures. L’accès web et les chemins de secours locaux nécessitent une configuration HTTPS.
-- Voyez qui consulte un ticket. En cuisine, suivez les plats par service, le temps de préparation et les retards à partir de quinze minutes.
-- Vérifiez les transmissions interrompues directement en caisse. Un envoi incertain reste signalé jusqu’à confirmation et le nouveau poste ne le renvoie pas.
+**En salle et en cuisine**
 
-Pour les essais, utilisez une boutique fictive. Le [guide du service partagé](docs/service-partage.md) détaille les conditions de reprise et les limites de la préversion.
+- Ouvrez **Poste → Service partagé** pour retrouver le plan de salle, les commandes à emporter et les notes sur plusieurs écrans. Vous pouvez séparer ou réunir les tickets avant de les transmettre en caisse.
+- Sur tablette, scannez le QR code puis confirmez le rôle de l’appareil en caisse. Vous pouvez rouvrir la salle pendant douze heures au maximum sans rescanner. L’accès depuis un navigateur nécessite une adresse HTTPS de confiance.
+- En cuisine, suivez les plats par service et repérez les préparations qui dépassent quinze minutes. En salle, voyez qui consulte chaque ticket.
 
-# caisse.bzh 2.2.0 pour Windows x64 · essai interne non signé
+**En cas de coupure**
 
-- Associez plusieurs postes sur un réseau privé et confiez à chacun un rôle en salle, en cuisine ou en caisse. L’accès web nécessite une adresse HTTPS configurée sur le poste principal.
-- Retrouvez le plan de salle, les commandes à emporter, les variantes, les suppléments et les notes. Les caissiers peuvent séparer ou réunir des tickets avant leur transmission.
-- Suivez les commandes web, les transmissions en attente et les impressions à contrôler. Lors d’une assistance autorisée, le bouton **Diagnostic** affiche les compteurs du poste.
-- Rouvrez le même service après une interruption pour récupérer le dernier état enregistré. Réassociez les appareils et vérifiez toute transmission incertaine avant de poursuivre.
+- Avec trois caisses configurées à l’avance, si le poste qui coordonne le service s’arrête, les deux autres reprennent les tables et les commandes dès qu’elles communiquent entre elles. Une caisse isolée suspend les modifications. Les paiements restent sur la caisse.
+- Si une transmission est interrompue, vérifiez le brouillon en caisse avant de poursuivre. Le nouveau poste signale l’envoi à contrôler et évite de le renvoyer en double.
 
-Utilisez un profil de formation et des données fictives. Cet installateur est destiné aux essais internes. Consultez le [guide du service partagé](docs/service-partage.md).
+**Sur le poste de caisse**
 
-# caisse.bzh 2.1.1 pour Windows, macOS et Linux
+- Sous Windows, les bibliothèques nécessaires au démarrage du moteur sont désormais fournies avec l’application. Les polices sont disponibles hors connexion.
+- Le thème sombre couvre aussi le catalogue et le panier. L’afficheur client indique le total et la monnaie rendue. Sur les imprimantes réseau ESC/POS configurées en 58 ou 80 mm, réimprimer un ticket ne rouvre pas le tiroir.
+- Retrouvez les alertes de commandes web et les impressions à contrôler. Lors d’une assistance autorisée, le bouton **Diagnostic** affiche l’état du poste.
+- Vous pouvez relancer un téléchargement interrompu. Avant d’installer la mise à jour, la caisse vérifie les tickets, le service, les paiements et les sessions d’assistance, y compris la nuit.
 
-- Le thème sombre s’applique au fond de la caisse, au catalogue et au panier. Les onglets restent lisibles sur les écrans compacts.
-- La caisse vérifie l’état des tickets, du service, des paiements et de l’assistance avant d’installer une mise à jour, y compris la nuit. Vous pouvez relancer un téléchargement interrompu.
-- Les imprimantes réseau ESC/POS configurées en 58 ou 80 mm reçoivent les lignes du ticket scellé. Lors d’un règlement en espèces, la commande du tiroir précède l’impression. Un duplicata ne rouvre pas le tiroir.
-- L’afficheur client reprend le montant et la monnaie rendue du règlement confirmé. La réimpression du dernier ticket reste liée à la boutique connectée.
-
-Avant la mise à jour, terminez les opérations en cours, vérifiez la synchronisation du poste et clôturez le service.
+Avant la mise à jour, terminez les opérations en cours, vérifiez que le poste est synchronisé et clôturez le service.

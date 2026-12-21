@@ -13,6 +13,8 @@ $app = $null
 try {
   if ($env:WINDOWS_SIGNING_PUBLISHER) {
     ./scripts/verify-windows-signature.ps1 -Path $setup -Publisher $env:WINDOWS_SIGNING_PUBLISHER
+  } else {
+    Write-Host '::warning::Unsigned internal Windows test only. Authenticode and the signed upgrade remain unverified.'
   }
   # NSIS requires an unquoted /D option at the very end.
   $installer = Start-Process $setup -ArgumentList "/S /D=$folder" -Wait -PassThru
@@ -47,6 +49,10 @@ try {
   }
   node scripts/test-packaged.mjs $exe
   if ($LASTEXITCODE -ne 0) { throw 'Installed offline checkout failed.' }
+  if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF_TYPE -eq 'branch') {
+    node scripts/test-virtual-shop.mjs (Join-Path $folder 'resources') 10000 5000
+    if ($LASTEXITCODE -ne 0) { throw 'Installed virtual shop failed.' }
+  }
   $app = Start-Process $exe -ArgumentList '--host-resolver-rules="MAP * ~NOTFOUND"' -PassThru
   $deadline = (Get-Date).AddSeconds(30)
   do {
