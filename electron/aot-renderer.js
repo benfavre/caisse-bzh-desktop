@@ -794,6 +794,7 @@
     }
   }
 
+  let prismOpener = null;
   function closeActivePrismDialog() {
     const backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
     if (!backdrop) return false;
@@ -806,6 +807,21 @@
     return true;
   }
 
+  // Keep the actual tender amounts and the worker's confirmation action.
+  // "Encaissé" is misleading while the ticket is still waiting for validation.
+  function showPendingPayment(main) {
+    const pad = main.querySelector('[data-act="settle"]:enabled')?.closest(".paypad");
+    if (!pad) return;
+    const label = pad.querySelector(".pay-due .k");
+    if (label?.textContent.trim().toLowerCase() === "encaissé") {
+      label.textContent = "Règlement saisi · à valider";
+      const summary = pad.querySelector(".pay-due .rem");
+      if (summary && !summary.childElementCount) {
+        summary.textContent = summary.textContent.replace("· payé ", "· saisi ");
+      }
+    }
+  }
+
   function mountFrame(model) {
     if (!model || !Array.isArray(model.tree)) return;
     currentModel = model;
@@ -815,10 +831,12 @@
     try {
       const tree = model.tree;
       const isDialog = !!(tree[1] && "data-dialog" in tree[1]);
+      if (todayButton) todayButton.disabled = isDialog;
       if (isDialog) {
         let backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
         const newlyOpened = !backdrop;
         if (!backdrop) {
+          prismOpener = document.activeElement;
           backdrop = document.createElement("div");
           backdrop.className = "prism-dialog-backdrop";
           backdrop.addEventListener("click", (ev) => {
@@ -830,13 +848,21 @@
         const existingSurface = backdrop.firstElementChild;
         const surface = patchDom(existingSurface, prevDialogTuple, tree, false);
         surface.classList.add("prism-dialog-surface");
+        surface.setAttribute("role", "dialog");
+        surface.setAttribute("aria-modal", "true");
+        const title = surface.querySelector(".sheet-h .t, h2");
+        if (title) {
+          if (!title.id) title.id = "prism-dialog-title";
+          surface.setAttribute("aria-labelledby", title.id);
+        } else surface.removeAttribute("aria-labelledby");
         if (!existingSurface) backdrop.appendChild(surface);
         else if (surface !== existingSurface) backdrop.replaceChild(surface, existingSurface);
         prevDialogTuple = tree;
 
-        if (newlyOpened) {
+        if (newlyOpened || surface !== existingSurface) {
           const firstInput = surface.querySelector("input:not([disabled]), textarea:not([disabled])");
-          if (firstInput) firstInput.focus({ preventScroll: true });
+          surface.tabIndex = -1;
+          (firstInput || surface).focus({ preventScroll: true });
         }
       } else {
         const backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
@@ -849,6 +875,12 @@
         const patchedMain = patchDom(existingMain, prevMainTuple, tree, false);
         if (!existingMain) appEl.appendChild(patchedMain);
         else if (patchedMain !== existingMain) appEl.replaceChild(patchedMain, existingMain);
+        showPendingPayment(patchedMain);
+        if (todayButton) todayButton.disabled = !!patchedMain.querySelector(".paypad");
+        if (backdrop) {
+          prismOpener?.focus({ preventScroll: true });
+          prismOpener = null;
+        }
         prevMainTuple = tree;
       }
     } finally {
@@ -948,14 +980,31 @@
 
   // ── Host Modals (Merchant Sign-In [Password / SMS / QR], Shops, PIN, TPE, Remote Support) ──
   let devicePollTimer = null;
+  let modalOpener = null;
   function closeModal() {
     clearInterval(devicePollTimer);
     devicePollTimer = null;
     modalEl.classList.add("hidden");
     modalEl.dataset.sensitive = "0";
     modalEl.replaceChildren();
+    appEl.inert = false;
+    if (registerBar) registerBar.inert = false;
+    modalOpener?.focus({ preventScroll: true });
+    modalOpener = null;
     updatePrivacyMask();
   }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Tab" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const dialog = modalEl.classList.contains("hidden") ? appEl.querySelector(".prism-dialog-surface") : modalEl;
+    if (!dialog) return;
+    const fields = [...dialog.querySelectorAll("button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], [tabindex]")]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+    const at = fields.indexOf(document.activeElement);
+    if (at < 0 || (ev.shiftKey ? at === 0 : at === fields.length - 1)) {
+      ev.preventDefault();
+      fields.at(ev.shiftKey ? -1 : 0)?.focus();
+    }
+  });
   modalEl.addEventListener("click", (ev) => {
     if (ev.target === modalEl) closeModal();
   });
@@ -963,11 +1012,91 @@
   function showModal(html, { sensitive = false, onMount } = {}) {
     clearInterval(devicePollTimer);
     devicePollTimer = null;
+    if (modalEl.classList.contains("hidden")) modalOpener = document.activeElement;
+    appEl.inert = true;
+    if (registerBar) registerBar.inert = true;
     modalEl.dataset.sensitive = sensitive ? "1" : "0";
     modalEl.innerHTML = `<div class="host-card">${html}</div>`;
     modalEl.classList.remove("hidden");
+    const card = modalEl.querySelector(".host-card");
+    card.querySelector("h2").id = "host-title";
+    modalEl.setAttribute("aria-labelledby", "host-title");
     updatePrivacyMask();
-    onMount?.(modalEl.querySelector(".host-card"));
+    onMount?.(card);
+    if (card.isConnected && !card.contains(document.activeElement)) {
+      card.tabIndex = -1;
+      card.focus({ preventScroll: true });
+    }
+  }
+
+  const registerBar = document.getElementById("register-bar");
+  const todayButton = document.getElementById("today-open");
+  let todayScope = "";
+  if (todayButton) todayButton.onclick = () => openToday(todayScope);
+
+  function openToday(scope) {
+    if (!scope || scope !== todayScope || todayButton.disabled) return;
+    showModal(`
+      <h2>À faire aujourd’hui</h2>
+      <p class="sub" id="today-time">Lecture des tâches en cours…</p>
+      <div class="today-list" aria-live="polite"></div>
+      <div class="host-actions">
+        <button type="button" class="host-btn host-btn-sec" id="today-refresh" disabled>Actualiser</button>
+        <button type="button" class="host-btn host-btn-pri" id="today-close">Retour en caisse</button>
+      </div>`, { onMount(card) {
+        card.classList.add("today-card");
+        const time = card.querySelector("#today-time");
+        const list = card.querySelector(".today-list");
+        const refresh = card.querySelector("#today-refresh");
+        card.querySelector("#today-close").onclick = closeModal;
+        refresh.onclick = () => openToday(scope);
+        const current = () => card.isConnected && todayScope === scope;
+        async function load() {
+          let result;
+          try { result = navigator.onLine === false ? { offline: true } : await api.merchantToday(scope); }
+          catch { result = {}; }
+          if (!current()) return;
+          if (result.changed) { closeModal(); refreshIndicator(); return; }
+          refresh.disabled = false;
+          time.textContent = "";
+          if (result.offline || !navigator.onLine) {
+            list.textContent = "Hors connexion. Reconnectez la caisse puis actualisez.";
+            return;
+          }
+          if (!result.rows?.length) {
+            list.textContent = result.rows ? "Aucune rubrique accessible pour ce profil." : "Lecture impossible. Réessayez.";
+            return;
+          }
+          time.textContent = "Actualisé à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+          for (const row of result.rows) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.disabled = !Number.isSafeInteger(row.count);
+            button.className = "today-row" + (row.urgent ? " urgent" : "");
+            button.innerHTML = "<strong></strong><small></small><b></b>";
+            button.querySelector("strong").textContent = row.label;
+            button.querySelector("small").textContent = row.hint;
+            button.querySelector("b").textContent = button.disabled ? "—" : row.count;
+            button.onclick = async () => {
+              if (!current() || list.inert) return;
+              list.inert = true;
+              refresh.disabled = true;
+              try {
+                if (await api.openTodayModule(scope, row.key)) {
+                  if (current()) closeModal();
+                  return;
+                }
+              } catch { /* preserve the current ticket on a failed navigation */ }
+              if (!current()) return;
+              list.inert = false;
+              refresh.disabled = false;
+              time.textContent = "Ouverture impossible. Actualisez le volet.";
+            };
+            list.appendChild(button);
+          }
+        }
+        void load();
+      } });
   }
 
   const statusButton = document.getElementById("register-status") || document.createElement("button");
@@ -982,6 +1111,13 @@
     try {
       const st = await api.merchantStatus();
       const sales = st.offlineSales;
+      const scope = st.active && api.merchantToday && st.todayScope || "";
+      if (scope !== todayScope) {
+        todayScope = scope;
+        if (modalEl.querySelector(".today-card")) closeModal();
+        todayButton?.classList.toggle("hidden", !scope);
+        document.body.classList.toggle("has-today", !!scope);
+      }
       const reviews = (st.payments?.length || 0) + (sales?.held.length || 0);
       const text = [
         st.offline || navigator.onLine === false ? "Hors ligne" : st.syncing ? "Synchronisation…" : "En ligne",
@@ -999,7 +1135,10 @@
     } catch { /* The host may still be starting. */ }
   }
   window.addEventListener("online", refreshIndicator);
-  window.addEventListener("offline", refreshIndicator);
+  window.addEventListener("offline", () => {
+    if (modalEl.querySelector(".today-card")) openToday(todayScope);
+    refreshIndicator();
+  });
   setInterval(refreshIndicator, 4000);
 
   const opNames = { saveTicket: "Enregistrement", moveTicket: "Déplacement", voidTicket: "Annulation",

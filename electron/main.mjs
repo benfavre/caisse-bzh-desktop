@@ -1305,6 +1305,16 @@ app.whenReady().then(async () => {
     return merchant.outbox.reviewed(id);
   });
   ipcMain.handle("merchant:status", (event) => { trustedRenderer(event); return merchant.statusSummary(); });
+  ipcMain.handle("merchant:today", (event, scope) => {
+    trustedRenderer(event);
+    return merchant.readToday(scope);
+  });
+  ipcMain.handle("merchant:today-open", async (event, scope, key) => {
+    trustedRenderer(event);
+    const path = merchant.todayModule(scope, key);
+    if (!path) return false;
+    return !!(await aotWorker.dispatch({ openModule: path }));
+  });
   ipcMain.handle("merchant:login", async (event, { email, password }) => {
     trustedRenderer(event);
     const res = await merchant.signInPassword(email, password);
