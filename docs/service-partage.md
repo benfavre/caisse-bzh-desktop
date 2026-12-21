@@ -1,29 +1,39 @@
-# Service partagé entre caisse et tablettes
+# Service partagé dans caisse.bzh 2.2.0
 
-Cette préversion permet de prendre une commande sur un appareil, de la compléter sur un autre, de changer de table et de suivre sa préparation. Un seul poste de caisse conserve les tickets du service. Les autres appareils ouvrent la même salle dans leur navigateur. Le poste principal doit rester allumé et joignable.
+## Ouvrir la salle
 
-## Essai sans compte
+1. Sur le poste principal, ouvrez **Poste → Service partagé…**. En démonstration, la carte et les huit tables sont fictives. En formation, vérifiez la boutique et la journée avant toute saisie.
+2. Choisissez **Wi-Fi et appareils** et activez uniquement l’interface privée du commerce. Vérifiez le réseau choisi, surtout si le poste dispose aussi d’une connexion VPN. Sans activation ni configuration HTTPS, la salle reste limitée à cet ordinateur.
+3. Indiquez un nom de poste ou d’opérateur, choisissez un rôle et cliquez sur **Créer une invitation**. L’invitation expire après deux minutes, fonctionne une seule fois et remplace la précédente. Le nom est un libellé de poste. Il ne valide pas l’identité de l’employé.
+4. Sur le second poste équipé de l’application, ouvrez **Poste → Rejoindre un service…**. Scannez le QR avec la caméra ou collez l’invitation complète. Vous pouvez aussi sélectionner la caisse détectée, comparer son empreinte avec celle affichée sur la caisse principale puis saisir le code à douze caractères. Après huit essais refusés, recréez une invitation.
+5. Contrôlez les appareils connectés et leur dernière activité dans **Wi-Fi et appareils**. **Retirer** révoque un appareil. **Déconnecter tous les appareils** invalide aussi l’invitation en attente. Fermer le service coupe le partage. Pour reprendre, rouvrez la salle et réassociez les appareils.
 
-Avec les dépendances installées, exécutez `npm run demo:service`. Sous Windows, vous pouvez aussi extraire toute l’archive de démonstration et ouvrir `Caisse-Service.exe`. Le programme ouvre deux fenêtres distinctes, **Caisse principale** à gauche et **Tablette** à droite. Les données de formation sont enregistrées dans le profil séparé `Caisse-Service-Demo`. La démo autonome ne se connecte à aucune boutique.
+La découverte utilise UDP 41762 sur le réseau local. Le poste principal crée un certificat temporaire et écoute sur un port TCP dynamique de l’interface choisie. L’application secondaire vérifie le certificat de cette salle. Gardez le QR et le code confidentiels. Si le réseau bloque la découverte, essayez le QR. La connexion directe entre les appareils doit rester autorisée sur le réseau privé.
 
-1. Dans **Tablette**, choisissez **Table 1** puis **Galette complète**.
-2. Sur la caisse principale, sélectionnez cette table et ajoutez **Jus de pomme**. Les deux tickets doivent afficher 13,00 €.
-3. Déplacez le ticket vers une table libre. Passez à **En préparation** sur la caisse, puis **Prêt** et **Servi** depuis la tablette.
-4. Fermez la fenêtre principale et relancez le programme. Retrouvez la table et le ticket. **Archiver** retire le ticket de la salle.
+## Rôles et service
 
-## Utilisation dans l’application de bureau
+| Rôle | Actions |
+| --- | --- |
+| Service | Ouvrir une table ou une commande à emporter, ajouter des articles, variantes, options et notes, déplacer le ticket et suivre la préparation |
+| Cuisine | Consulter les commandes et avancer leur préparation |
+| Caisse | Droits du service, séparation, réunion, transmission des tickets et confirmation des changements de statut web |
+| Responsable | Droits de caisse et archivage des tickets du service |
 
-Ouvrez **Poste → Service partagé…** sur une seule caisse. Sans connexion à une boutique, vous verrez la salle de démonstration. Avec une session boutique, la caisse utilise son catalogue en cache, ses tables et le coffre du système. La salle distingue la boutique, le jour de service et le mode formation. Les prix affichés sont indicatifs. Seuls les articles simples sans option ni variante sont proposés.
+Seul le poste principal gère les associations. L’encaissement reste sur la caisse principale pour les tickets partagés. Aucun poste associé ne peut piloter un terminal, ouvrir un tiroir, imprimer, rembourser ou encaisser via ce service.
 
-Sélectionnez **Associer un appareil** pour chaque nouvel appareil. Un lien ou QR est utilisable une fois pendant deux minutes. Le dernier lien remplace le précédent. Gardez le lien privé. Le navigateur conserve son accès dans l’onglet. **Déconnecter les appareils** révoque tous les accès et le lien en attente. Fermer la fenêtre de service arrête le partage. Pour reprendre après fermeture, ouvrez la même salle et associez les appareils à nouveau.
+La vue **Plan** utilise les positions de la salle lorsqu’elles sont disponibles. La grille reste accessible. Les tables occupées par un ticket de caisse sont indisponibles. Un ticket préexistant en caisse reste géré sur celle-ci. Une modification concurrente refusée affiche la version actuelle. Relisez le ticket avant de réessayer.
 
-Une table déjà occupée reste indisponible. Si deux personnes tentent de changer la même version d’un ticket, la première modification enregistrée est conservée. L’autre écran affiche la version actuelle et demande de vérifier le ticket. Le passage en préparation verrouille les articles. La caisse peut encore déplacer le ticket avant transmission.
+La mise en préparation verrouille les articles. Séparez des quantités ou réunissez des tickets de même étape avant la transmission. **Transmettre en caisse** enregistre un seul brouillon et bloque toute nouvelle transmission du ticket. Vérifiez le montant final sur la caisse. L’archivage enlève le ticket du tableau de service sans annuler une vente.
 
-Seule la caisse principale peut choisir **Transmettre en caisse** sur un ticket du service. Elle crée un brouillon dans le journal habituel et verrouille les lignes et la table dans la salle. Vérifiez le montant final et encaissez sur la caisse. Les tablettes ne peuvent ni encaisser, ni rembourser, ni piloter le terminal ou les imprimantes. Les étapes de préparation sont partagées dans la salle. Elles ne déclenchent aucun envoi en cuisine ou changement de statut d'une commande web. Les tickets existants de la caisse occupent leurs tables mais ne sont pas importés pour modification.
+En formation, la salle ne relaie aucune commande de la boutique réelle. En service, **Commandes web** présente les articles et le numéro des commandes en cours, sans coordonnées de facturation. La caisse interroge la boutique connectée toutes les 30 secondes environ. Un changement de statut web nécessite une connexion, les droits de la boutique et une confirmation. Les changements de préparation des tickets de salle restent indépendants des commandes web.
 
-## Accès Wi-Fi et web
+## Navigateur et accès distant
 
-Par défaut, le service écoute uniquement sur cet ordinateur. Pour une tablette, configurez le poste avant de lancer l’application. Utilisez un nom HTTPS dédié dont le certificat est reconnu par chaque appareil. Exemple PowerShell pour une adresse privée fixe sur le réseau du commerce, à adapter à l’installation locale.
+Sur une tablette avec navigateur, utilisez **Invitation web** si le Wi-Fi est activé, ou créez une invitation après avoir configuré HTTPS. La tablette doit faire confiance au certificat et pouvoir joindre le poste principal. Un navigateur ne peut pas utiliser le QR natif Wi-Fi. L’onglet conserve son accès pour la durée du service.
+
+Une application secondaire associée par Wi-Fi reçoit aussi l’adresse web si celle-ci est configurée. Lors d’une reconnexion, elle essaie d’abord le réseau local puis l’adresse HTTPS. Les deux itinéraires doivent joindre **la même caisse**. La perte d’internet seule laisse fonctionner le réseau local.
+
+Utilisez un nom HTTPS dédié dont le certificat est reconnu par chaque appareil. Exemple PowerShell pour une adresse privée fixe sur le réseau du commerce, à adapter à l’installation locale.
 
 ```powershell
 $env:CAISSE_SERVICE_ORIGIN = 'https://service.example.test:9443'
@@ -31,7 +41,7 @@ $env:CAISSE_SERVICE_BIND = '192.168.10.20'
 $env:CAISSE_SERVICE_PORT = '9443'
 $env:CAISSE_SERVICE_CERT = 'C:\Caisse\certificates\chain.pem'
 $env:CAISSE_SERVICE_KEY = 'C:\Caisse\certificates\private.pem'
-.\Caisse-Service.exe
+.\caisse.bzh.exe
 ```
 
 Le nom doit continuer à pointer vers le poste sur le DNS local pendant une panne internet. Réservez l’accès réseau aux appareils autorisés. Pour les utilisateurs distants, faites aboutir le même nom au même poste via un VPN ou une passerelle HTTPS privée. Le service ne crée aucune entrée DNS, règle de pare-feu, passerelle ou adresse publique.
@@ -40,10 +50,15 @@ Pour terminer HTTPS sur un proxy local installé sur le poste, définissez seule
 
 ## Coupure et reprise
 
-- **Internet coupé, Wi-Fi actif**. Les commandes et les statuts restent partagés tant que la caisse est joignable localement. Les brouillons transmis s’accumulent dans la file de la caisse et repartent dans l’ordre au retour de la connexion. Un ticket en cours reste dans la salle tant que la caisse ne l’a pas transmis.
-- **Appareil déconnecté de la caisse**. La saisie se suspend. L’onglet tente de reprendre la connexion, retrouve l’état courant et peut soumettre à nouveau la même modification en attente avec son identifiant initial. Les appareils distants rejoignent eux aussi l’état courant après la coupure.
-- **Résultat incertain**. Si la salle indique **À vérifier sur la caisse**, contrôlez le brouillon, le journal et la file de synchronisation avant toute intervention. Conservez le profil. Ne recréez pas une commande dont la transmission est incertaine. Une réponse tardive ne doit pas écraser le travail d’une salle rouverte.
+- En cas de coupure internet, les appareils locaux continuent à travailler tant que la caisse principale est accessible. La file de brouillons reprend dans l’ordre au retour de la connexion.
+- Si le poste principal est inaccessible, la saisie se suspend. L’appareil se reconnecte avec son état à jour et reprend la modification en attente avec le même identifiant. Aucune autre caisse ne prend automatiquement la main.
+- Après un arrêt, rouvrez le même profil, la même boutique, le même mode et la même journée. En boutique et en formation, le coffre du système protège deux copies locales. Une copie valide permet de restaurer un fichier endommagé. Si les deux sont illisibles, conservez le profil et demandez une assistance. Ces copies résident sur le même disque.
+- Si **À vérifier sur la caisse** apparaît, contrôlez le brouillon, le journal et la file de synchronisation. Ne recréez jamais une commande dont la transmission est incertaine.
+- Dans **Poste → Impressions en attente…**, les tickets automatiques scellés envoyés à une imprimante réseau ou à une file brute sont repris après un échec avant envoi. En cas de doute sur l’envoi, vérifiez la sortie et le journal avant d’archiver le travail. Demandez ensuite un duplicata uniquement si nécessaire.
+- Pendant une assistance Manage autorisée, **Diagnostic** affiche la version et les compteurs du poste dans la fenêtre partagée. Les champs sensibles masquent ce panneau.
 
-## Vérification isolée du 21 décembre 2026
+## Reproduire les essais isolés
 
-Les tests de `tests/service.test.mjs` couvrent les conflits, les liens à usage unique, la reprise, la révocation, l’isolation des boutiques et la file de brouillons avec un serveur simulé. Le test HTTPS/WSS utilise un certificat temporaire sur la boucle locale si OpenSSL est disponible. `npm run test:desktop` exerce le menu et deux sessions Electron. La vérification Windows 11 comprend deux fenêtres, l’ajout d’un article de chaque côté et la restauration après redémarrage. Aucun essai en boutique, accès internet public ou paiement réel.
+Avec les dépendances installées et le moteur PRISM de la plateforme disponible dans `aot/`, lancez `npm test`, `npm run test:desktop` puis `npm run test:shop`. Pour tester un paquet Windows, passez le dossier `resources` et le nombre de ventes par caisse à `npm run test:shop -- "chemin/vers/resources" 1000`.
+
+Le test utilise deux processus de caisse de formation et quatre sessions WebSocket sur une même machine. Il vérifie séparément les montants des ventes, les conflits, les reprises de connexion, les transmissions vers un registre simulé et les impressions simulées. Les tests de démonstration et les essais isolés du 21 décembre 2026 ne valident aucun paiement réel, équipement physique ou déploiement web public.

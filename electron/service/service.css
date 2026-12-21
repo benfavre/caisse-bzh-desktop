@@ -32,3 +32,36 @@ dialog::backdrop { background: #102a4399 }
 dialog img { display: block; max-width: 100%; margin: auto }
 dialog button { margin: .75rem .4rem 0 0 }
 @media (max-width: 740px) { main { grid-template-columns: 1fr } section { padding: 1rem } header { gap: .5rem } }
+[hidden] {display:none!important}
+nav, #new {display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+nav {padding:1rem 4% 0}
+#sync {margin-left:auto;font-size:.9rem}
+#new button {flex:1}
+#tables button {min-height:78px}
+#tables small {display:block;color:inherit;font-weight:450}
+#kds {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:1rem;padding:1.5rem 4%;align-items:start}
+#kds section {border-top:5px solid #e4ad27}
+#kds small {color:#75500b;text-transform:uppercase;letter-spacing:.06em}
+#kds section.preparing {border-color:#447fb7}
+#kds section.ready {border-color:#11705b}
+#kds .ready small {color:#11705b}
+#kds button {margin-top:1rem;width:100%}
+#kds p {margin-top:.4rem;font-size:1.1rem}
+#tables .ready {background:#d3f4dc;border-color:#11705b}
+#tables .preparing {background:#ffefd1;border-color:#d9940c}
+#tables .served {background:#e5e3dd}
+#tables .open {background:#dcecff;border-color:#447fb7}
+.note {color:#934809;font-weight:650}
+#devices {width:min(95vw,580px)}
+label {display:block;margin:.75rem 0}
+input[type=radio], input[type=checkbox] {width:22px;min-height:22px;vertical-align:middle;accent-color:#116450;margin-right:8px}
+label select {margin-left:.5rem}
+video {max-width:100%;max-height:300px}
+#wifi-code {margin-top:10px;font-weight:700}
+dialog img {max-height:44vh;max-width:100%;object-fit:contain}
+.row span {min-width:105px}
+
+.section-title {display:flex;align-items:baseline;justify-content:space-between;margin-bottom:.6rem}
+.room {overflow:auto;max-height:430px}
+#tables.spatial {position:relative;display:block;background:#f9f6ef;border-radius:12px}
+#tables.spatial button {position:absolute;padding:4px}

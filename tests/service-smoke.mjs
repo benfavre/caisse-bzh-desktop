@@ -64,6 +64,8 @@ async function run() {
   await tablet.loadURL(link);
   await until(() => body(tablet, "Table 1"), "guest tables");
   assert(await js(tablet, 'document.getElementById("join").hidden'), "companion cannot invite");
+  await click(tablet, "Plan");
+  assert(await js(tablet, 'document.getElementById("tables").classList.contains("spatial")'), "physical floor plan");
   await click(tablet, "Table 1");
   await until(() => body(tablet, "Galette complète"), "menu items");
   await click(tablet, "Galette complète");
@@ -80,6 +82,8 @@ async function run() {
   await until(() => body(host, "Table 3 · n°"), "table move");
   await click(host, "En préparation");
   await until(() => body(tablet, "En préparation"), "preparing");
+  await click(tablet, "Cuisine");
+  await until(() => body(tablet, "Jus de pomme"), "kitchen items");
   await click(tablet, "Prêt");
   await until(() => body(host, "Prêt"), "ready");
   assert(true, "move and preparation status on both devices");

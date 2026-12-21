@@ -10,15 +10,21 @@
   <header>
     <div><small>caisse.bzh / Service partagé</small><h1 id="shop">Connexion…</h1></div>
     <span id="peers"></span>
+    <button id="manage" hidden>Wi-Fi et appareils</button>
     <button id="join" hidden>Associer un appareil</button>
-    <button id="revoke" hidden>Déconnecter les appareils</button>
+
   </header>
   <div id="status" role="status">Connexion à la caisse principale…</div>
   <div id="notice" role="alert"></div>
-  <main>
+  <nav hidden><button id="floor">Salle</button><button id="kitchen">Cuisine</button>
+    <button id="online">Commandes web</button><span id="sync"></span>
+  </nav>
+  <div id="kds" hidden></div>
+  <main hidden>
     <section>
-      <h2>Plan de salle</h2>
-      <div id="tables"></div>
+      <div class="section-title"><h2>Plan de salle</h2><button id="layout" hidden>Plan</button></div>
+      <div id="new"></div>
+      <div class="room"><div id="tables"></div></div>
       <h2>Tickets du service</h2>
       <div id="tickets"></div>
     </section>
@@ -27,11 +33,29 @@
   <dialog>
     <h2>Associer un appareil</h2>
     <p id="route"></p>
+    <p id="wifi-code"></p>
     <img alt="Code QR pour un seul appareil">
     <input id="link" readonly aria-label="Lien d’association">
     <button id="copy">Copier le lien</button>
     <button id="done">Fermer</button>
   </dialog>
+  <dialog id="devices">
+    <h2>Wi-Fi et appareils</h2>
+    <p id="network"></p>
+    <div id="adapters"></div>
+    <h3>Nouvelle invitation</h3>
+    <label>Poste ou opérateur<input id="name" maxlength="40" placeholder="Ex. Léa · Terrasse"></label>
+    <label>Rôle<select id="role"><option value="waiter">Service</option><option value="kitchen">Cuisine</option>
+      <option value="cashier">Caisse</option><option value="manager">Responsable</option></select></label>
+    <p id="rights"></p>
+    <button class="primary" id="issue">Créer une invitation</button>
+    <button id="web-link">Invitation web</button>
+    <h3>Appareils associés</h3>
+    <div id="members"></div>
+    <button id="revoke" hidden>Déconnecter tous les appareils</button>
+    <button id="cancel">Fermer</button>
+  </dialog>
+  <dialog id="edit"></dialog>
   <script src="/service.js"></script>
 </body>
 </html>

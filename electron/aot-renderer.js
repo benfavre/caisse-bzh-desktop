@@ -1570,7 +1570,13 @@
   rsBannerToggle.onclick = () => api.remoteSupportToggleControl(!latestRemoteState.controlGranted);
   rsBannerStop.onclick = () => api.remoteSupportStop();
 
+  const healthToggle = document.getElementById("rs-health-toggle");
+  const healthPanel = document.getElementById("rs-health");
+  healthToggle.onclick = () => { healthPanel.hidden = !healthPanel.hidden; };
   api.onRemoteState((st) => {
+    healthToggle.hidden = !st?.health;
+    healthPanel.textContent = st?.health || "";
+    if (!st?.health) healthPanel.hidden = true;
     latestRemoteState = st || { active: false };
     document.body.classList.toggle("rs-active", !!st?.active);
     rsBanner.classList.toggle("hidden", !st?.active);
@@ -1593,6 +1599,7 @@
 
   api.onRemoteOverlay(async (ev) => {
     if (!ev) return;
+    if (ev.type === "health" && !healthToggle.hidden) healthPanel.textContent = ev.text;
     if (ev.type === "cursor") {
       overlayState.cursor = { ...ev, at: performance.now() };
       if (ev.click) overlayState.ripples.push({ x: ev.x, y: ev.y, color: ev.color, at: performance.now() });

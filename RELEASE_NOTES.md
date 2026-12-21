@@ -1,3 +1,12 @@
+# caisse.bzh 2.2.0 pour Windows x64 · essai interne non signé
+
+- Associez plusieurs postes sur un réseau privé et confiez à chacun un rôle en salle, en cuisine ou en caisse. L’accès web nécessite une adresse HTTPS configurée sur le poste principal.
+- Retrouvez le plan de salle, les commandes à emporter, les variantes, les suppléments et les notes. Les caissiers peuvent séparer ou réunir des tickets avant leur transmission.
+- Suivez les commandes web, les transmissions en attente et les impressions à contrôler. Lors d’une assistance autorisée, le bouton **Diagnostic** affiche les compteurs du poste.
+- Rouvrez le même service après une interruption pour récupérer le dernier état enregistré. Réassociez les appareils et vérifiez toute transmission incertaine avant de poursuivre.
+
+Utilisez un profil de formation et des données fictives. Cet installateur est destiné aux essais internes. Consultez le [guide du service partagé](docs/service-partage.md).
+
 # caisse.bzh 2.1.1 pour Windows, macOS et Linux
 
 - Le thème sombre s’applique au fond de la caisse, au catalogue et au panier. Les onglets restent lisibles sur les écrans compacts.
