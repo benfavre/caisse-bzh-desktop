@@ -28,6 +28,7 @@ check_app() {
     signature="$(codesign --display --verbose=4 "$executable" 2>&1)"
     [[ "$signature" == *"Authority=Developer ID Application:"* ]]
     [[ "$signature" == *"TeamIdentifier=${APPLE_TEAM_ID:?}"* ]]
+    [[ "$signature" == *"Timestamp="* ]]
   done
   codesign --verify --deep --strict --verbose=2 "$app"
   if [[ "${VERIFY_ONLY:-false}" = true ]]; then

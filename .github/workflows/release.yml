@@ -29,13 +29,17 @@ jobs:
             platform: macos-x64
             flags: --mac --x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
+      # Use the same PRISM sources on every runner, including the eventual tag.
+      BEXT_COMMIT: bb080b4f3cc28372bfd70252da998fff29b77102
       WINDOWS_SIGNING_PROFILE: ${{ matrix.platform == 'windows' && vars.WINDOWS_SIGNING_PROFILE || '' }}
       WINDOWS_SIGNING_PUBLISHER: ${{ matrix.platform == 'windows' && vars.WINDOWS_SIGNING_PUBLISHER || '' }}
       VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.verification_only && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Checkout benfavre/bext for PRISM Perry AOT compilation
         shell: bash
         env:
@@ -50,10 +54,15 @@ jobs:
           chmod 600 "$KEY_FILE"
           ssh-keyscan -t ed25519 github.com > "$KNOWN_HOSTS" 2>/dev/null
           export GIT_SSH_COMMAND="ssh -i \"$KEY_FILE\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\"$KNOWN_HOSTS\""
-          git -c core.protectNTFS=false clone --depth=1 --filter=blob:none --no-checkout git@github.com:benfavre/bext.git .bext
+          git init -q .bext
+          git -C .bext remote add origin git@github.com:benfavre/bext.git
+          git -C .bext config remote.origin.promisor true
+          git -C .bext config remote.origin.partialclonefilter blob:none
+          git -C .bext fetch --depth=1 --no-tags --filter=blob:none origin "$BEXT_COMMIT"
           git -C .bext -c core.protectNTFS=false sparse-checkout init --cone
           git -C .bext -c core.protectNTFS=false sparse-checkout set tools/prism-native-adapter sites/pos-inklura-prism sites/shared
-          git -C .bext -c core.protectNTFS=false checkout --force HEAD
+          git -C .bext -c core.protectNTFS=false checkout --detach "$BEXT_COMMIT"
+          test "$(git -C .bext rev-parse HEAD)" = "$BEXT_COMMIT"
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
@@ -75,6 +84,11 @@ jobs:
         env:
           BEXT_ROOT: ${{ github.workspace }}/.bext
         run: npm run build:aot
+      - name: Verify the native source revision and bundled runtime
+        shell: bash
+        run: |
+          node -e "require('node:assert/strict').equal(require('./aot/manifest.json').bextCommit, process.env.BEXT_COMMIT)"
+          npm run check:bext-runtime
       - run: npm test
       - name: Diagnose native worker failure on macOS
         if: failure() && runner.os == 'macOS'
@@ -85,6 +99,25 @@ jobs:
       - name: Test offline restart with the compiled worker
         if: runner.os == 'Windows' || runner.os == 'macOS'
         run: npm run test:desktop
+      - name: Test the offline web register with a fresh worker
+        if: runner.os == 'Linux'
+        env:
+          BEXT_ROOT: ${{ github.workspace }}/.bext
+        run: |
+          npm run build:web
+          # Ubuntu restricts user namespaces. Prepare Electron's verified
+          # helper only on this disposable VM, outside the packaging inputs.
+          node -e "require('electron')"
+          helper="/usr/local/lib/caisse-chrome-sandbox"
+          sudo install -o root -g root -m 0755 node_modules/electron/dist/chrome-sandbox "$helper"
+          echo "a4f6dfd7325ddd55f94ddc0c487d22726d40ef099ded6475d5dffe236e277896  $helper" | sha256sum --check
+          sudo chmod 4755 "$helper"
+          echo "CAISSE_TEST_SANDBOX=$helper" >> "$GITHUB_ENV"
+          mv node_modules/electron/dist/chrome-sandbox "$RUNNER_TEMP/electron-sandbox"
+          trap 'mv -f "$RUNNER_TEMP/electron-sandbox" node_modules/electron/dist/chrome-sandbox' EXIT
+          ln -s "$helper" node_modules/electron/dist/chrome-sandbox
+          xvfb-run -a npm run test:web
+          xvfb-run -a npm run test:desktop
       - name: Build installers and update manifests
         run: npm run dist -- ${{ matrix.flags }}
         env:
@@ -114,9 +147,40 @@ jobs:
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash scripts/verify-macos.sh ${{ matrix.platform == 'macos-x64' && 'x86_64' || 'arm64' }}
+      - name: Verify the Linux AppImage and restart with a training basket
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x release/*.AppImage
+          release/*.AppImage --appimage-extract > /dev/null
+          ln -sfn "$CAISSE_TEST_SANDBOX" squashfs-root/chrome-sandbox
+          xvfb-run -a node scripts/test-packaged.mjs squashfs-root/caisse-bzh
+      - name: Upgrade a disposable 2.1.0 installation after an interrupted download
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && (runner.os == 'Windows' || runner.os == 'Linux')
+        timeout-minutes: 10
+        shell: bash
+        env:
+          WINDOWS_TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          base=https://github.com/benfavre/caisse-bzh-desktop/releases/download/v2.1.0/caisse-bzh-2.1.0
+          if [[ "$RUNNER_OS" = Windows ]]; then
+            curl -fsSL --retry 3 "$base-win-x64.exe" -o stable.exe
+            node scripts/test-stable-upgrade.mjs stable.exe
+          else
+            curl -fsSL --retry 3 "$base-linux-x86_64.AppImage" -o stable.AppImage
+            xvfb-run -a node scripts/test-stable-upgrade.mjs stable.AppImage
+          fi
+      - name: Remove the Linux test helper
+        if: always() && runner.os == 'Linux'
+        run: sudo rm -f /usr/local/lib/caisse-chrome-sandbox
+      - name: Verify update manifests and report package checksums
+        run: node scripts/verify-release-files.mjs ${{ matrix.platform }}
+      # Artifacts of this public repository are downloadable by other users.
+      # Keep branch builds on the ephemeral runner, even after notarization.
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
-          name: desktop-${{ matrix.platform }}${{ env.VERIFY_ONLY == 'true' && '-internal' || '' }}
+          name: desktop-${{ matrix.platform }}
           if-no-files-found: error
           path: |
             release/*.exe
@@ -145,7 +209,10 @@ jobs:
           pattern: desktop-*
           path: raw-artifacts
       - name: Merge macOS update manifests and compute SHA256SUMS
-        run: node scripts/merge-release-artifacts.mjs raw-artifacts artifacts
+        run: |
+          node scripts/merge-release-artifacts.mjs raw-artifacts artifacts
+          node scripts/verify-release-files.mjs all artifacts
+          (cd artifacts && sha256sum --check SHA256SUMS)
       - name: Publish complete release atomically
         env:
           GH_TOKEN: ${{ github.token }}

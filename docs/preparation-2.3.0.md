@@ -23,6 +23,12 @@ npm run test:shop -- "C:\dossier-de-test\resources" 10000 5000
 
 Le chemin désigne le dossier installé contenant `aot`. Exiger la sortie zéro, les deux rapprochements, aucun brouillon manquant ou dupliqué, et les six incidents. Refaire une mise à jour en boucle locale depuis la version stable sur une copie de test. Interrompre le téléchargement puis contrôler la reprise et l’empreinte avant installation.
 
+## Répétition sur une branche
+
+Le workflow utilise la révision Bext fixée dans `BEXT_COMMIT`. Les installateurs restent sur les machines éphémères. Sur Windows, le test de charge démarre le moteur installé par NSIS. Sur Windows et Linux, `scripts/test-stable-upgrade.mjs` vérifie l’empreinte de la 2.1.0 téléchargée, utilise un profil de formation et redirige uniquement sa copie du flux vers la boucle locale. Il coupe le premier transfert complet après 1 Mio puis relance le téléchargement depuis le menu. Le test vérifie l’empreinte SHA-512 du fichier obtenu, utilise l’installation silencieuse du programme de mise à jour et rouvre la caisse sur le profil de test. Le thème sombre doit être conservé.
+
+Sur Windows, contrôler la présence du résultat Authenticode du fichier téléchargé et des quatre exécutables contrôlés pendant l’installation. Une répétition sans éditeur configuré ne valide que le parcours technique. La 2.1.0 publique ne permet pas de déduire que le nouveau certificat est approuvé. Vérifier également l’identité inscrite dans le nouveau fichier `app-update.yml`.
+
 ## Avant toute publication
 
 - Confirmer l’autorisation de mise en ligne. Vérifier que 2.3.0 est toujours le bon numéro et qu’aucun tag ou paquet correspondant n’existe. Remplacer les notes internes par les notes publiques pour les plateformes effectivement vérifiées. Inclure les changements pertinents depuis la dernière version publique et décrire la configuration nécessaire.

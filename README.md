@@ -124,13 +124,13 @@ La [fiche de reprise 2.3.0](docs/preparation-2.3.0.md) distingue les essais inte
 1. Mettre à jour `version` dans `package.json` (`npm version patch --no-git-tag-version`) et rédiger `RELEASE_NOTES.md` en français simple (un titre `# caisse.bzh X.Y.Z ...` puis la liste des changements pour les utilisateurs, sans tiret cadratin).
 2. Exécuter `npm test`, ouvrir une PR et fusionner sur `main`.
 3. Créer et pousser le tag : `git tag -a vX.Y.Z -m "caisse.bzh desktop vX.Y.Z" && git push origin vX.Y.Z`.
-4. Le workflow **Desktop releases** (`.github/workflows/release.yml`) clone `benfavre/bext`, compile les workers Perry AOT sur runners natifs (Linux x64, Windows x64, macOS arm64, macOS x64), exécute les tests de reprise hors ligne et de signatures, fusionne les manifestes macOS, calcule `SHA256SUMS` et publie la release de manière atomique.
+4. Le workflow **Desktop releases** (`.github/workflows/release.yml`) utilise la révision de `benfavre/bext` fixée par `BEXT_COMMIT`, compile les workers Perry AOT sur runners natifs (Linux x64, Windows x64, macOS arm64, macOS x64), exécute les tests de reprise hors ligne et de signatures, fusionne les manifestes macOS, calcule `SHA256SUMS` et publie la release de manière atomique.
 
 `RELEASE_NOTES.md` au moment du tag alimente automatiquement [caisse.bzh/nouveautes/application-de-bureau](https://caisse.bzh/nouveautes/application-de-bureau) (lu depuis l’API GitHub, rafraîchi toutes les 10 minutes). Le journal de la caisse web est tenu dans `sites/pos-inklura-prism/src/lib/changelog.ts` du dépôt `benfavre/bext`.
 
 ### Vérifier les installateurs sans publier
 
-Dans **Actions -> Desktop releases**, lancez le workflow sur une branche (seuls les tags `v*` publient une release). Laissez `verification_only` désactivé pour tester la notarisation Apple complète, ou activez-le pour un essai interne Developer ID sans soumission Apple (les artefacts `-internal` ne doivent pas être distribués).
+Dans **Actions -> Desktop releases**, lancez le workflow sur une branche (seuls les tags `v*` publient une release). Activez d’abord `verification_only` pour vérifier la signature Developer ID sans soumission Apple. Relancez ensuite sur le même commit avec cette option désactivée pour vérifier la notarisation. Sur branche, seuls les journaux de contrôle et les empreintes sont conservés. Les installateurs restent sur les machines de test éphémères. Vérifiez le résultat Authenticode séparément avant de préparer le tag.
 
 ## Signature des binaires
 
