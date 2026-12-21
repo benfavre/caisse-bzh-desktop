@@ -949,7 +949,7 @@ app.whenReady().then(async () => {
   protocol.handle("aot-asset", async (req) => {
     const name = new URL(req.url).hostname || new URL(req.url).pathname.replace(/^\/+/, "");
     if (!ALLOWED_AOT_ASSETS.has(name)) return new Response("Not found", { status: 404 });
-    const full = path.join(aotPaths.dir, name);
+    const full = path.join(aotPaths.dir, "fonts", name);
     if (!existsSync(full)) return new Response("Not found", { status: 404 });
     const buf = await readFile(full);
     return new Response(buf, { headers: { "Content-Type": "font/ttf", "Cache-Control": "public, max-age=31536000" } });

@@ -58,12 +58,15 @@ async function launch(restart) {
           if (message.error || message.result.exceptionDetails) reject(Error("Failed to inspect the register"));
           else resolve(message.result.result.value);
         };
-        socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+        socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
       });
     }
     const product = 'document.querySelector(\'[data-act="prod:baguette"]\')';
     await until(() => evaluate("!!" + product), "training catalogue", child);
     assert.equal(await evaluate("typeof window.require"), "undefined");
+    const fonts = await evaluate("Promise.all([...document.fonts].map(async face => (await face.load()).family))");
+    assert.deepEqual(fonts.sort(), ["Instrument Sans", "JetBrains Mono", "Unbounded"]);
+    console.log("Bundled fonts loaded offline", fonts.join(", "));
     if (!restart) await evaluate(product + ".click()");
     await until(() => evaluate('(document.querySelector("#app").innerText.match(/baguette/gi)||[]).length >= 2'),
       "training basket", child);

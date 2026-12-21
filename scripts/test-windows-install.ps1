@@ -17,7 +17,13 @@ try {
   # NSIS requires an unquoted /D option at the very end.
   $installer = Start-Process $setup -ArgumentList "/S /D=$folder" -Wait -PassThru
   if ($installer.ExitCode -ne 0) { throw "Installer exit code $($installer.ExitCode)" }
-  foreach ($file in 'caisse.bzh.exe', 'resources/app.asar', 'resources/app-update.yml', 'resources/aot/prism-worker.exe', 'resources/aot/caisse.json', 'resources/aot/vcruntime140.dll', 'resources/aot/vcruntime140_1.dll') {
+  $files = @(
+    'caisse.bzh.exe', 'resources/app.asar', 'resources/app-update.yml',
+    'resources/aot/prism-worker.exe', 'resources/aot/caisse.json',
+    'resources/aot/vcruntime140.dll', 'resources/aot/vcruntime140_1.dll',
+    'resources/aot/fonts/register-heading.ttf', 'resources/aot/fonts/register-body.ttf', 'resources/aot/fonts/register-mono.ttf'
+  )
+  foreach ($file in $files) {
     $expected = Get-FileHash (Join-Path 'release/win-unpacked' $file)
     $actual = Get-FileHash (Join-Path $folder $file)
     if ($expected.Hash -ne $actual.Hash) { throw "Installed file does not match the build: $file" }
