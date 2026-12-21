@@ -55,7 +55,7 @@ export class ServiceBoard {
   }
 
   snapshot() {
-    return { shop: this.shop, training: this.training, linked: !!this.submit, online: this.online,
+    return { shop: this.shop, number: this.data.number, training: this.training, linked: !!this.submit, online: this.online,
       tickets: this.data.tickets.map(({ openedBy, ...row }) => row), occupied: this.occupied, web: this.web.orders, webWaiting: this.web.waiting };
   }
 
@@ -93,10 +93,11 @@ export class ServiceBoard {
       return value;
     };
     if (op === "open") {
+      requireState(command.baseNumber === undefined || command.baseNumber === next.number, "stale");
       requireState(!id && next.tickets.length < 150);
       opened = "tk_" + randomUUID().replaceAll("-", "");
       next.tickets.push({ id: opened, openedBy: request, number: ++next.number,
-        table: table(command.table), takeaway: !command.table && command.takeaway === true, revision: 1, stage: "open", items: [], transfer: null });
+        openedAt: Date.now(), table: table(command.table), takeaway: !command.table && command.takeaway === true, revision: 1, stage: "open", items: [], transfer: null });
     } else {
       const row = next.tickets.find(t => t.id === id);
       requireState(row && row.revision === revision, "stale");
@@ -134,7 +135,7 @@ export class ServiceBoard {
         line.qty -= qty;
         if (!line.qty) row.items = row.items.filter(i => i !== line);
         next.tickets.push({ id: opened, number: ++next.number, table: "", revision: 1, takeaway: row.takeaway,
-          stage: row.stage, items: [part], transfer: null, splitFrom: row.number });
+          openedAt: row.openedAt, preparingAt: row.preparingAt, stage: row.stage, items: [part], transfer: null, splitFrom: row.number });
       } else if (op === "merge") {
         const other = next.tickets.find(t => t.id === command.other);
         requireState(other && other !== row && other.revision === command.otherRevision, "stale");
@@ -150,6 +151,7 @@ export class ServiceBoard {
         const stage = stages[stages.indexOf(row.stage) + 1];
         requireState(row.items.length && stage);
         row.stage = stage;
+        if (stage === "preparing") row.preparingAt = Date.now();
       } else if (op === "close") {
         requireState(manager && !["sending", "queued", "review"].includes(row.transfer), "locked");
         next.tickets = next.tickets.filter(t => t !== row);

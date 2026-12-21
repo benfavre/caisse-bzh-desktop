@@ -70,3 +70,7 @@ el("go").onclick = () => {
 };
 window.addEventListener("pagehide", stop);
 scan();
+
+window.station.resume(false).then(saved => { el("recent").hidden = !saved; });
+el("resume").onclick = () => join(null);
+el("forget").onclick = async () => { await window.station.resume(true); el("recent").hidden = true; };

@@ -18,12 +18,12 @@ export function adapters(interfaces = networkInterfaces()) {
   return available;
 }
 
-export async function identity(host) {
+export async function identity(host, days = 30) {
   if (!addressOK(host)) throw Error("address");
   const pair = await generate([{ name: "commonName", value: "Caisse Service" }], {
     keyType: "ec", curve: "P-256", algorithm: "sha256",
     notBeforeDate: new Date(Date.now() - 86400000),
-    notAfterDate: new Date(Date.now() + 30 * 86400000),
+    notAfterDate: new Date(Date.now() + days * 86400000),
     extensions: [{ name: "subjectAltName", altNames: [{ type: 7, ip: host }] }],
   });
   const certificate = new X509Certificate(pair.cert);
