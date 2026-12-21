@@ -18,6 +18,7 @@
   "scripts": {
     "postinstall": "node scripts/fix-macos-keychain.cjs",
     "start": "electron .",
+    "demo:service": "electron scripts/service-demo.mjs",
     "build:aot": "node scripts/build-aot.mjs",
     "build:web": "node scripts/build-web.mjs",
     "sync:bext-runtime": "node scripts/sync-bext-runtime.mjs",
@@ -33,6 +34,7 @@
   "dependencies": {
     "electron-updater": "^6.8.9",
     "iconv-lite": "^0.6.3",
+    "qrcode-generator": "^2.0.4",
     "ws": "^8.23.4"
   },
   "devDependencies": {

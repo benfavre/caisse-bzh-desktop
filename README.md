@@ -11,6 +11,10 @@ La version 2 exécute la caisse avec le moteur **PRISM Native AOT** compilé dan
 | **Application de bureau (`2.0.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
 | **Android (`bzh.caisse.android`)** | PRISM full-AOT (ARM64 JNI `.so`) | Keystore matériel + SQLite WAL signé | Google Play / [caisse.bzh/telecharger/android](https://caisse.bzh/telecharger/android) |
 
+## Service partagé en préversion
+
+Ouvrez **Poste → Service partagé…** pour suivre des tickets, des tables et la préparation depuis plusieurs écrans. La commande `npm run demo:service` ouvre une caisse et une tablette de formation sur le même ordinateur. Consultez le [guide du service partagé](docs/service-partage.md) pour configurer le Wi-Fi et l’accès distant en HTTPS, puis tester une coupure internet.
+
 ## Encaisser pendant une coupure
 
 1. Connectez la boutique et l’opérateur sur chaque poste. Ouvrez la barre d’état et vérifiez la date de validité de l’autorisation hors ligne et les moyens de paiement acceptés. En cas de refus, la caisse indique pourquoi. Les règles et les plafonds dépendent de la boutique.

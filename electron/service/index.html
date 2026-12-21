@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service partagé · caisse.bzh</title>
+  <link rel="stylesheet" href="/service.css">
+</head>
+<body>
+  <header>
+    <div><small>caisse.bzh / Service partagé</small><h1 id="shop">Connexion…</h1></div>
+    <span id="peers"></span>
+    <button id="join" hidden>Associer un appareil</button>
+    <button id="revoke" hidden>Déconnecter les appareils</button>
+  </header>
+  <div id="status" role="status">Connexion à la caisse principale…</div>
+  <div id="notice" role="alert"></div>
+  <main>
+    <section>
+      <h2>Plan de salle</h2>
+      <div id="tables"></div>
+      <h2>Tickets du service</h2>
+      <div id="tickets"></div>
+    </section>
+    <section id="detail"></section>
+  </main>
+  <dialog>
+    <h2>Associer un appareil</h2>
+    <p id="route"></p>
+    <img alt="Code QR pour un seul appareil">
+    <input id="link" readonly aria-label="Lien d’association">
+    <button id="copy">Copier le lien</button>
+    <button id="done">Fermer</button>
+  </dialog>
+  <script src="/service.js"></script>
+</body>
+</html>
