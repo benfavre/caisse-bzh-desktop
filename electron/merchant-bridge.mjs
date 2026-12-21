@@ -8,7 +8,7 @@ import { RegisterOutbox } from "./register-outbox.mjs";
 
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 export const CAISSE_ORIGIN = "https://caisse.bzh";
 const LOGIN_PATH = "/api/auth/password-login";
@@ -708,6 +708,35 @@ export class MerchantBridge {
   signOut() {
     this.clearSavedSession();
     this.onStatusChange?.(this.statusSummary());
+  }
+
+  serviceStore(scope, live) {
+    const id = createHash("sha256").update(scope).digest("hex");
+    const file = path.join(this.dataDir, "service-" + id + ".bin");
+    if (live && (!this.safeStorage?.isEncryptionAvailable?.() || this.safeStorage.getSelectedStorageBackend?.() === "basic_text"))
+      throw Error("Le coffre du système est requis pour le service partagé.");
+    return {
+      load: () => {
+        if (!existsSync(file)) return null;
+        const bytes = readFileSync(file);
+        const data = live ? this.#decryptJson(bytes) : JSON.parse(bytes.toString("utf8"));
+        if (!data || data.scope !== scope) throw Error("Service indisponible");
+        return data;
+      },
+      save: data => writeAtomic(file, live ? this.#encryptJson(data) : JSON.stringify(data)),
+    };
+  }
+
+  async readServiceState() {
+    const session = this.session;
+    if (!session?.ready) return null;
+    const res = await this.#send({ ...session }, REGISTER_PATH, { headers: { Accept: "application/json" } });
+    if (session !== this.session || [401, 403].includes(res.status)) return { accessDenied: true };
+    if (res.status !== 200) return null;
+    const state = JSON.parse(res.text);
+    if (state.shop?.id !== session.shop || !state.tickets || !state.tables || typeof state.training !== "boolean")
+      return { accessDenied: true };
+    return state;
   }
 
   async readWebOrders() {

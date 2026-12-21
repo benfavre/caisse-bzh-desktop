@@ -36,6 +36,8 @@ import {
   exportableSettings,
   importableSettings,
 } from "./printing.mjs";
+import { registerService } from "./service/register.mjs";
+import { serviceConfig } from "./service/hub.mjs";
 import { WebOrderWatcher } from "./web-orders.mjs";
 import { thermalReceipt } from "./thermal.mjs";
 import { completedSale, extractCustomerDisplayState } from "./customer-display.mjs";
@@ -124,6 +126,7 @@ function sendToast(msg) {
 }
 
 function openHostModal(name) {
+  if (name === "pin") service?.close();
   if (win && !win.isDestroyed()) win.webContents.send("aot:modal", String(name || ""));
 }
 
@@ -272,7 +275,49 @@ function syncTray() {
   ]));
 }
 
+let serviceWindow, service, startingService = false;
+
+async function openSharedService() {
+  if (serviceWindow && !serviceWindow.isDestroyed()) { serviceWindow.focus(); return; }
+  if (startingService) return;
+  startingService = true;
+  try {
+    const config = serviceConfig();
+    service = await registerService({
+      merchant, config, online: () => net.isOnline(),
+      ended: () => {
+        service = null;
+        if (serviceWindow && !serviceWindow.isDestroyed()) serviceWindow.destroy();
+        serviceWindow = null;
+      },
+      refresh: async boot => {
+        const tpeConfig = merchant.loadTpeConfig();
+        await aotWorker.dispatch({ merchantRefresh: boot, tpeConfig,
+          tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host, printerConfig: printerConfigSnapshot() });
+      },
+    });
+    if (!service.valid()) {
+      service.close();
+      service = null;
+      throw Error("Session expirée");
+    }
+    const panel = serviceWindow = new BrowserWindow({
+      parent: win, width: 1100, height: 780, minWidth: 480, minHeight: 420,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: "service-" + Date.now() },
+    });
+    panel.setMenu(null);
+    panel.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    panel.webContents.on("will-navigate", event => event.preventDefault());
+    panel.on("closed", () => { if (serviceWindow === panel) service?.close(); });
+    await panel.loadURL(service.ownerUrl);
+  } catch {
+    service?.close();
+    sendToast("Service partagé indisponible. Vérifiez le coffre, le catalogue et la configuration HTTPS.");
+  } finally { startingService = false; }
+}
+
 function canInstall() {
+  if (service || startingService) return false;
   if (!win || win.isDestroyed() || win.webContents.isCrashed()) return false;
   return registerAllowsUpdate(currentFrame, merchant?.statusSummary(), aotWorker, remoteSupport?.active);
 }
@@ -774,6 +819,7 @@ async function buildMenu() {
       label: "Poste",
       submenu: [
         preferenceItem(),
+        { label: "Service partagé…", click: openSharedService },
         { type: "separator" },
         { label: "Lancer au démarrage de l'ordinateur", type: "checkbox", checked: autostartSupported() && settings.autostart, enabled: autostartSupported(), click: (item) => savePreference("autostart", item.checked) },
         { label: "Garder l'écran allumé", type: "checkbox", checked: settings.keepAwake, click: (item) => savePreference("keepAwake", item.checked) },
@@ -984,6 +1030,7 @@ app.whenReady().then(async () => {
       return { ok: r.ok, sent: r.sent, reply, error: r.error || "" };
     },
     onStatusChange: () => {
+      if (service && !service.valid()) service.close();
       if (lastSaleSummary?.receipt !== lastReceipt()) lastSaleSummary = null;
       syncTray();
       void webOrders?.poll();
@@ -1392,6 +1439,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", () => {
+  service?.close();
   remoteSupport?.stop(true);
   aotWorker?.close();
   if (customerWin && !customerWin.isDestroyed()) customerWin.destroy();

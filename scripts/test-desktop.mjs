@@ -1,4 +1,4 @@
-// Both launches share a new profile, never a cashier's actual session.
+// All launches share a new profile, never a cashier's actual session.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ try {
   for (const args of [
     ["tests/aot-workstation-smoke.mjs"],
     ["tests/aot-workstation-smoke.mjs", "--restart"],
+    ["tests/service-smoke.mjs"],
   ]) {
     execFileSync(electron, args, {
       env: { ...process.env, SMOKE_PROFILE: profile },
