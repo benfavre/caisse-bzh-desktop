@@ -1,6 +1,6 @@
 // sw.js — Offline-first PWA Service Worker for https://app.caisse.bzh/
 // Caches only static shell assets; never caches /__caisse/* relay calls.
-const CACHE_NAME = "caisse-prism-web-v2.0.2";
+const CACHE_NAME = "caisse-prism-web-v2.3.2";
 const ASSETS = [
   "./",
   "./index.html",

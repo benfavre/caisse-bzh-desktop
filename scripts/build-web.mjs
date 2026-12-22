@@ -270,6 +270,7 @@ writeFileSync(
       )
       .replace("Moteur natif AOT · Démarrage instantané", "Moteur PRISM · Démarrage instantané")
       .replace('<script src="./vendor/prism-runtime/prism-dom-style.js"></script>', '<script src="./prism-dom-style.js"></script>')
+      .replace('<script src="./vendor/publication.js"></script>', "")
       .replace('<script src="./aot-renderer.js"></script>', '<script src="./web-bridge.js"></script>\n  <script type="module" src="./app.js"></script>');
     // The existing Bun relay injects both items (and a development nonce).
     // Standalone builds must load the same bridge exactly once.
@@ -282,7 +283,9 @@ writeFileSync(
     writeFileSync(path.join(outDir, "aot-app.css"), css, "utf8");
 
     copyFileSync(path.join(root, "electron/vendor/prism-runtime/prism-dom-style.js"), path.join(outDir, "prism-dom-style.js"));
-    copyFileSync(path.join(root, "electron/aot-renderer.js"), path.join(outDir, "app.js"));
+    // Bundle the exact same locally packaged publication screen as Electron.
+    writeFileSync(path.join(outDir, "app.js"), readFileSync(path.join(root, "electron/vendor/publication.js"), "utf8") + "\n" +
+      readFileSync(path.join(root, "electron/aot-renderer.js"), "utf8"));
     copyFileSync(path.join(root, "build/icon.png"), path.join(outDir, "icon.png"));
     copyFileSync(path.join(root, "web/manifest.webmanifest"), path.join(outDir, "manifest.webmanifest"));
 

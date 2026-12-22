@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("prismAot", Object.freeze({
   back: () => ipcRenderer.invoke("aot:back"),
   merchantReviewed: id => ipcRenderer.invoke("merchant:reviewed", id),
   merchantStatus: () => ipcRenderer.invoke("merchant:status"),
+  webPublication: (scope, method, op, body) => ipcRenderer.invoke("merchant:publication", scope, method, op, body),
   merchantToday: scope => ipcRenderer.invoke("merchant:today", scope),
   openTodayModule: (scope, key) => ipcRenderer.invoke("merchant:today-open", scope, key),
   merchantLogin: (email, password) => ipcRenderer.invoke("merchant:login", { email, password }),

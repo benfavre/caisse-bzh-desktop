@@ -24,7 +24,14 @@ const registerId = "off_1234567890";
 const chainKey = "b".repeat(64);
 let ack = { seq: 0, hash: createHash("sha256").update("caisse.bzh:offline:" + shop.id + ":" + registerId).digest("hex") };
 const synced = [], unexpected = [];
-function reply(path, data) {
+function reply(path, data, query) {
+  if (path === "/api/web-publish" && data.method === "GET" && query.get("shop") === shop.id) {
+    if (query.get("op") === "status") return {ok:true,connected:true,settings:{data:{on:true}}};
+    if (query.get("op") === "list") return {ok:true,products:["Îles", "Côte"].map((supplier,i)=>({
+      id:"44444444-4444-4444-8444-44444444444"+i,name:"Essai "+i,brand:"Glaz",season:"Hiver",year:2026,
+      supplier,active:true,state:"new"
+    }))};
+  }
   if (path === "/app/pos") return '<script id="pos-boot">' + JSON.stringify(boot) + '</script>';
   if (path === "/api/offline/rules") return { ok: true, shopId: shop.id, rules: { v: 1, stock: "refuse", loyalty: "none" } };
   if (path === "/api/offline/lease") return {
@@ -54,7 +61,7 @@ const server = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
     const [target, init] = JSON.parse(text);
-    const value = reply(new URL(target).pathname, init);
+    const value = reply(new URL(target).pathname, init, new URL(target).searchParams);
     const body = typeof value === "string" ? value : JSON.stringify(value);
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ value: { status: 200, headers: [], body } }));
@@ -133,5 +140,22 @@ async function run() {
   assert.equal(synced[0].payload.sale.vat[0].tva, 0.86);
   assert.deepEqual(unexpected, []);
   console.log("PWA merchant checkout, offline reload and reconciliation OK");
+  assert.ok(await js('document.getElementById("publication-open").classList.contains("hidden")'));
+  boot.catalogueManage = true;
+  boot.state.training = false;
+  await js("window.prismAot.merchantRefresh().then(r=>r.ok)");
+  await until('!!document.querySelector("#publication-open:not(.hidden)")');
+  await js('document.getElementById("publication-open").click()');
+  await until('!!document.querySelector(".publication-body")?.shadowRoot?.getElementById("wp-f-supplier")');
+  const label = await js(`(() => {
+    const view = document.querySelector(".publication-body").shadowRoot;
+    const field = view.getElementById("wp-f-supplier");
+    field.selectedIndex=1;
+    field.dispatchEvent(new Event("change",{bubbles:true}));
+    return view.querySelector(".wp-summary span").textContent;
+  })()`);
+  assert.equal(label,"1 article sur 2");
+  assert.deepEqual(unexpected, []);
+  console.log("PWA Publication web in a connected shop and hidden in training OK");
 }
 run().then(() => app.exit(0)).catch(e => { console.error(e); app.exit(1); });

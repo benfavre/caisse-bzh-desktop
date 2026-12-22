@@ -1,13 +1,7 @@
-# caisse.bzh 2.3.1 pour Windows, macOS et Linux
+# caisse.bzh 2.3.2 pour Windows, macOS et Linux
 
-## À faire aujourd’hui
+## Publication web
 
-Les boutiques pilotes disposent d’un bouton dans la barre d’état. Retrouvez les commandes web à préparer, les mises de côté, les retouches et SAV, ainsi que les commandes client reçues. Chaque rubrique ouvre son module dans la caisse. Les tâches dépendent des droits de la personne connectée et restent masquées en formation.
+Dans une boutique dont le catalogue est géré par Inklura, ouvrez **Publication web** depuis la barre d’état. Combinez les filtres **Fournisseur**, **Marque**, **Saison** et **Année** avec la recherche et l’état de publication. Le compteur indique combien d’articles correspondent.
 
-## Encaisser sur un petit écran
-
-- Le pavé des espèces et la saisie d’un article libre s’adaptent à la hauteur disponible.
-- Une fois le règlement saisi, le montant et la validation restent visibles. Vous pouvez encore corriger le règlement avant de valider la vente.
-- Les fenêtres de la caisse se parcourent au clavier. La touche Échap permet de revenir au ticket.
-
-Terminez le ticket en cours avant de redémarrer pour installer la mise à jour. Si vous avez installé la caisse depuis le Microsoft Store, utilisez ses mises à jour.
+Sélectionnez les articles à préparer et vérifiez l’aperçu avant de confirmer l’envoi à WooCommerce. Les articles qui sortent de la sélection filtrée sont décochés. Cette fonction nécessite une connexion et les droits de publication. Elle reste masquée en mode formation.
