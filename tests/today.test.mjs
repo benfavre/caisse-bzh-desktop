@@ -123,3 +123,41 @@ test("the compiled register opens all four native modules and returns to the til
     }
   } finally { await host.close(); }
 });
+
+test("Publication web binds requests to the current Manage shop and never queues a write", async t => {
+  const f = await fixture(t);
+  const { b, calls } = f;
+  assert.equal(b.statusSummary().publicationScope, null);
+  f.boot.catalogueManage = true;
+  await b.refreshSavedLive();
+  const scope = b.statusSummary().publicationScope;
+  assert.ok(scope);
+  const id = "77777777-7777-4777-8777-777777777777";
+  for (const [method, op, body] of [["GET", "list&shop=other"], ["POST", "", {op:"settings"}],
+    ["POST", "", {op:"publish", productId:id}], ["POST", "", {op:"preview", productId:"no"}]]) {
+    assert.equal((await b.publication(scope, method, op, body)).ok, false);
+  }
+  assert.equal(calls.length, 0);
+  assert.ok((await b.publication(scope, "GET", "list")).ok);
+  assert.equal(calls[0].url.pathname, "/api/web-publish");
+  assert.equal(calls[0].url.searchParams.get("shop"), f.boot.shop.id);
+  assert.equal(calls[0].options.headers["X-Pos-Scope"], "fixture");
+  assert.ok((await b.publication(scope, "POST", "", {op:"preview",productId:id,shop:"other"})).ok);
+  assert.deepEqual(JSON.parse(calls[1].options.body),{op:"preview",productId:id});
+  f.offline = true;
+  const job = {op:"publish",productId:id,jobId:"a".repeat(32)};
+  assert.equal((await b.publication(scope, "POST", "", job)).ok, false);
+  assert.equal(calls.length, 2);
+  f.offline = false;
+  f.serve = () => { throw new Error("offline"); };
+  assert.match((await b.publication(scope, "POST", "", job)).message, /Résultat inconnu/);
+  assert.equal(calls.length, 3);
+  assert.equal(b.statusSummary().pendingQueue, 0);
+  f.serve = () => Response.json({ok:false},{status:403});
+  assert.equal((await b.publication(scope, "GET", "list")).ok, false);
+  f.boot.state.training = true;
+  await b.refreshSavedLive();
+  assert.equal(b.statusSummary().publicationScope, null);
+  assert.equal((await b.publication(scope, "GET", "list")).ok, false);
+  assert.equal(calls.length, 4);
+});

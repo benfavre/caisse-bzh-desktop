@@ -1,3 +1,4 @@
+import { publicationEnabled, publicationRequest } from "../electron/publication.mjs";
 import { OfflineSales } from "../electron/offline-sales.mjs";
 import { sealSession, readSession, webSalesStore } from "./session-vault.mjs";
 import { receiptHtml, matchesReceipt } from "../electron/receipt.mjs";
@@ -258,6 +259,10 @@ export class BrowserMerchantBridge {
     return !!(this.session && this.session.cookie && this.session.ready);
   }
 
+  publication(scope, method, op, body) {
+    return publicationRequest(this, scope, method, op, body, (state, path, init) => this.#send(state, path, init));
+  }
+
   statusSummary() {
     if (!this.active()) {
       return { active: false, offline: this.networkOffline, pendingQueue: 0 };
@@ -268,6 +273,7 @@ export class BrowserMerchantBridge {
       offline: this.networkOffline || !!this.session.offlineCached,
       ...this.outbox.status(this.session.shop),
       shopId: this.session.shop,
+      publicationScope: this.session.publicationScope,
       shopName: sum.shop?.name || "",
       shops: sum.shops || [],
       staffName: sum.staff?.name || "",
@@ -355,7 +361,7 @@ export class BrowserMerchantBridge {
         headers: h,
         body: hops === 0 ? body : undefined,
       });
-      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
+      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/") || reqPath.startsWith("/api/web-publish?")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of res.setCookie || []) {
         const pair = String(sc).split(";")[0]?.trim() || "";
         if (pair.startsWith("inkadmin_session=") && TOKEN_RE.test(pair.slice("inkadmin_session=".length))) {
@@ -412,6 +418,7 @@ export class BrowserMerchantBridge {
     if ((expectedShop && selected !== expectedShop) || (mm && mm[2] !== selected)) throw new Error("shop_mismatch");
     if (mm && mm[2] === selected) state.context = mm[1];
     state.shop = selected;
+    state.publicationScope = publicationEnabled(boot) ? crypto.randomUUID() : null;
     state.allowed = new Set((boot.shops || []).map((x) => x.id).filter((id) => SHOP_RE.test(id)));
     state.allowed.add(selected);
 
@@ -984,6 +991,7 @@ if (typeof window !== "undefined") {
     barcode: (code) => dispatch({ barcode: String(code || "") }),
     back: () => dispatch({ back: true }),
     merchantStatus: async () => merchant.statusSummary(),
+    webPublication: (scope, method, op, body) => merchant.publication(scope, method, op, body),
     async merchantLogin(email, password) {
       const res = await merchant.signInPassword(email, password);
       if (res.ok) await dispatch({ merchantBoot: res.boot, tpeEnabled: false, tpeConfig: merchant.loadTpeConfig(), printerConfig: printerSnapshot() });

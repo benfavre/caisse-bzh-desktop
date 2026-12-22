@@ -831,6 +831,7 @@
     try {
       const tree = model.tree;
       const isDialog = !!(tree[1] && "data-dialog" in tree[1]);
+      if (publicationButton) publicationButton.disabled = isDialog;
       if (todayButton) todayButton.disabled = isDialog;
       if (isDialog) {
         let backdrop = appEl.querySelector(":scope > .prism-dialog-backdrop");
@@ -876,6 +877,7 @@
         if (!existingMain) appEl.appendChild(patchedMain);
         else if (patchedMain !== existingMain) appEl.replaceChild(patchedMain, existingMain);
         showPendingPayment(patchedMain);
+        if (publicationButton) publicationButton.disabled = !!patchedMain.querySelector(".paypad");
         if (todayButton) todayButton.disabled = !!patchedMain.querySelector(".paypad");
         if (backdrop) {
           prismOpener?.focus({ preventScroll: true });
@@ -1030,6 +1032,26 @@
   }
 
   const registerBar = document.getElementById("register-bar");
+  const publicationButton = document.getElementById("publication-open");
+  let publicationScope = "";
+  if (publicationButton) publicationButton.onclick = () => {
+    const scope = publicationScope;
+    if (!scope || publicationButton.disabled) return;
+    showModal(`<div class="publication-head"><h2>Publication web</h2>
+      <button type="button" class="host-btn host-btn-sec">Retour en caisse</button></div>
+      <div class="publication-body"></div>`, { sensitive: true, onMount(card) {
+      card.classList.add("publication-card");
+      card.querySelector("button").onclick = closeModal;
+      const root = card.querySelector(".publication-body").attachShadow({ mode: "open" });
+      root.innerHTML = `<style>${window.publicationStyles}</style><div class="wp" id="wp-app">Chargement…</div>`;
+      window.mountWebPublication(root, { shop: {} }, async (method, op, body) => {
+        if (!card.isConnected || scope !== publicationScope || !navigator.onLine)
+          return { ok: false, message: "Hors connexion. La publication nécessite une connexion." };
+        const value = await api.webPublication(scope, method, op, body);
+        return card.isConnected && scope === publicationScope ? value : { ok: false };
+      });
+    } });
+  };
   const todayButton = document.getElementById("today-open");
   let todayScope = "";
   if (todayButton) todayButton.onclick = () => openToday(todayScope);
@@ -1110,6 +1132,13 @@
   async function refreshIndicator() {
     try {
       const st = await api.merchantStatus();
+      const nextScope = st.active && api.webPublication && st.publicationScope || "";
+      if (publicationScope !== nextScope) {
+        publicationScope = nextScope;
+        if (modalEl.querySelector(".publication-card")) closeModal();
+        publicationButton?.classList.toggle("hidden", !nextScope);
+        document.body.classList.toggle("has-publication", !!nextScope);
+      }
       const sales = st.offlineSales;
       const scope = st.active && api.merchantToday && st.todayScope || "";
       if (scope !== todayScope) {

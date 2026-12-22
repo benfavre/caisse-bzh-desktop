@@ -1,3 +1,4 @@
+import { publicationEnabled, publicationRequest } from "./publication.mjs";
 import { OfflineSales } from "./offline-sales.mjs";
 import { matchesReceipt } from "./receipt.mjs";
 import { RegisterOutbox } from "./register-outbox.mjs";
@@ -314,11 +315,16 @@ export class MerchantBridge {
     return !!(this.session && this.session.ready);
   }
 
+  publication(scope, method, op, body) {
+    return publicationRequest(this, scope, method, op, body, (state, path, init) => this.#send(state, path, init));
+  }
+
   statusSummary() {
     if (!this.active()) return { active: false, pendingQueue: 0 };
     return {
       active: true,
       shopId: this.session.shop,
+      publicationScope: this.session.publicationScope,
       ...this.todayStatus(),
       registerIdle: this.session.registerIdle === true,
       shopName: this.session.summary?.shop?.name || "",
@@ -382,7 +388,7 @@ export class MerchantBridge {
         signal: AbortSignal.timeout(summaryOnly ? 8_000 : ["/api/offline/lease", "/api/offline/rules"].includes(reqPath) ? 5_000 : 35_000),
       });
       if (summaryOnly && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
-      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
+      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/") || reqPath.startsWith("/api/web-publish?")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of parseSetCookies(res)) {
         const pair = sc.split(";")[0]?.trim() || "";
         if (pair.startsWith("inkadmin_session=") && TOKEN_RE.test(pair.slice("inkadmin_session=".length))) {
@@ -443,6 +449,7 @@ export class MerchantBridge {
       state.context = mm[1];
     }
     state.shop = selected;
+    state.publicationScope = publicationEnabled(boot) ? randomBytes(12).toString("hex") : null;
     state.registerIdle = registerIdle(bootState);
     state.training = !!bootState.training;
     state.today = todaySections(boot);

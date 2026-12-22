@@ -1305,6 +1305,10 @@ app.whenReady().then(async () => {
     return merchant.outbox.reviewed(id);
   });
   ipcMain.handle("merchant:status", (event) => { trustedRenderer(event); return merchant.statusSummary(); });
+  ipcMain.handle("merchant:publication", (event, scope, method, op, body) => {
+    trustedRenderer(event);
+    return merchant.publication(scope, method, op, body);
+  });
   ipcMain.handle("merchant:today", (event, scope) => {
     trustedRenderer(event);
     return merchant.readToday(scope);

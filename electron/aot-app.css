@@ -786,3 +786,33 @@ body.dark :is(.host-tabs, .host-btn-sec, .host-field input, .host-field select, 
 
 #rs-health { position:fixed; z-index:999998; top:50px; right:12px; width:min(440px,90vw); padding:16px; background:#102a43; color:white; border:1px solid #fff; border-radius:12px; pointer-events:none; font:600 16px/1.6 system-ui,sans-serif }
 #rs-health[hidden], #rs-health-toggle[hidden] {display:none!important}
+
+#publication-open {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  padding: 0 16px; border-left: 1px solid #ffffff50; background: #175444; color: white;
+  font-size: 13px; font-weight: 700;
+}
+#publication-open:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+body.has-publication #register-status { height: 40px; }
+body.has-status.has-publication .app-root { height: calc(100% - 40px); }
+body.has-status.has-publication.rs-active .app-root { height: calc(100% - 82px); }
+.host-modal:has(.publication-card) { padding: clamp(6px, 2vw, 22px); }
+.host-card.publication-card {
+  display: flex; flex-direction: column; width: min(1050px, 100%); height: 100%; padding: 0;
+  overflow: hidden; --bg: #f3f7f6; --card: white; --ink: #132f28; --mut: #49675f;
+  --line: #cfded9; --soft: #edf4f1; --brand: #12634e; --on-brand: white;
+}
+body.dark .publication-card {
+  --bg: var(--pos-canvas); --card: var(--pos-panel); --ink: var(--pos-ink);
+  --mut: var(--pos-muted); --line: var(--pos-line); --soft: var(--pos-well); --brand: #14674f;
+}
+.publication-head { display: flex; align-items: center; gap: 12px; justify-content: space-between;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.publication-head h2 { margin: 0; font-size: 18px; }
+.publication-body { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; background: var(--bg); color: var(--ink); }
+@media (max-width: 640px) {
+  #publication-open, #today-open { padding: 0 8px; font-size: 12px; }
+  #today-open svg { display: none; }
+  .publication-head { padding: 6px 10px; }
+  .publication-head .host-btn { min-width: 0; padding: 0 10px; }
+}
