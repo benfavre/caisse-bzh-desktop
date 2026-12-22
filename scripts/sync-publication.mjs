@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 const repo = resolve(process.env.BEXT_ROOT || "../bext");
 const ref = process.argv[2] || "origin/master";
 const source = path => execFileSync("git", ["-C", repo, "show", ref + ":sites/pos-inklura-prism/" + path], { encoding: "utf8" });
-const css = source("src/lib/web-publish-css.ts").split("`")[1];
+const css = source("public/islands/web-publish.css");
 const script = source("public/islands/web-publish.js");
 if (!script.includes("mountWebPublication") || !css.includes(".wp-facets")) throw Error("Incompatible publication screen");
 const styles = "*{box-sizing:border-box} .wp{margin:auto;padding:0 12px 12px}.wp .wp-card{margin-top:12px} .wp-dlg{overscroll-behavior:contain} " + css;

@@ -20,7 +20,7 @@ if (win) {
 } else assert.equal(process.platform, "linux");
 
 const version = JSON.parse(readFileSync("package.json")).version;
-const stable = "2.3.0";
+const stable = "2.3.1";
 const suffix = win ? "win-x64.exe" : "linux-x86_64.AppImage";
 const source = resolve(process.argv[2]);
 const release = resolve(process.argv[3] || "release");
