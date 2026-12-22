@@ -26,8 +26,8 @@ const source = resolve(process.argv[2]);
 const release = resolve(process.argv[3] || "release");
 const hash = (file, algo = "sha256") => createHash(algo).update(readFileSync(file)).digest(algo === "sha512" ? "base64" : "hex");
 assert.equal(hash(source), win
-  ? "fb6dc8418f21b48681f69dbb0ec05fc32e8f58d25672dc01e772d12b6df99772"
-  : "cac2f71f65b80e7b5eaa9573846a0c1dc502a0b455f1a25fb8d7e9168aaa2759");
+  ? "7b58662061a575dfd3f63b487c77b9253ad9edbfe9a11cc2bb04dc0fa3eed95e"
+  : "d3c0476ac2e636a6ff76a9bebd780c357439cc562261692fef263c6daeed056c");
 const feed = win ? "latest.yml" : "latest-linux.yml";
 const manifest = readFileSync(join(release, feed));
 const { path: name, sha512, version: target } = yaml.load(manifest.toString());
