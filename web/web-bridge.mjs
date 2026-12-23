@@ -1,3 +1,4 @@
+import { DeviceLogin } from "../electron/device-login.mjs";
 import { publicationEnabled, publicationRequest } from "../electron/publication.mjs";
 import { OfflineSales } from "../electron/offline-sales.mjs";
 import { sealSession, readSession, webSalesStore } from "./session-vault.mjs";
@@ -15,9 +16,6 @@ const CAISSE_ORIGIN = "https://caisse.bzh";
 const LOGIN_PATH = "/api/auth/password-login";
 const OTP_REQUEST_PATH = "/api/auth/otp/request";
 const OTP_VERIFY_PATH = "/api/auth/otp/verify";
-const DEVICE_START_PATH = "/api/auth/device/start";
-const DEVICE_POLL_PATH = "/api/auth/device/poll";
-const DEVICE_CLAIM_PATH = "/api/auth/device/claim";
 const STAFF_PATH = "/api/staff";
 const POS_PATH = "/app/pos";
 const REGISTER_PATH = "/api/register";
@@ -302,6 +300,7 @@ export class BrowserMerchantBridge {
   }
 
   clearSavedSession() {
+    this.deviceCancel();
     this.lastSealedPrint = null;
     this.session = null;
     this.getCache.clear();
@@ -361,7 +360,7 @@ export class BrowserMerchantBridge {
         headers: h,
         body: hops === 0 ? body : undefined,
       });
-      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/") || reqPath.startsWith("/api/web-publish?")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
+      if ((reqPath.startsWith("/api/auth/device/") || reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/") || reqPath.startsWith("/api/web-publish?")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of res.setCookie || []) {
         const pair = String(sc).split(";")[0]?.trim() || "";
         if (pair.startsWith("inkadmin_session=") && TOKEN_RE.test(pair.slice("inkadmin_session=".length))) {
@@ -447,6 +446,7 @@ export class BrowserMerchantBridge {
   }
 
   async signInPassword(email, password) {
+    this.deviceCancel();
     const state = { cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "", allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false };
     try {
       const form = new URLSearchParams({ email: String(email || "").trim(), password: String(password || ""), return: "/app/pos" });
@@ -482,6 +482,7 @@ export class BrowserMerchantBridge {
   }
 
   async otpVerify(challengeId, code) {
+    this.deviceCancel();
     const state = { cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "", allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false };
     try {
       const res = await this.#send(state, OTP_VERIFY_PATH, {
@@ -499,54 +500,24 @@ export class BrowserMerchantBridge {
     }
   }
 
+  #device = new DeviceLogin((...args) => this.#send(...args));
+
   async deviceStart() {
-    try {
-      const res = await this.#send(null, DEVICE_START_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ platform: "web", terminalId: this.terminalId }),
-      });
-      const j = JSON.parse(res.text || "{}");
-      if (!j?.ok) return { ok: false, error: j?.error || "unavailable" };
-      return {
-        ok: true,
-        deviceCode: String(j.deviceCode || j.id || ""),
-        userCode: String(j.userCode || j.code || ""),
-        verifyUrl: String(j.verifyUrl || j.url || `${CAISSE_ORIGIN}/app/appareil`),
-      };
-    } catch {
-      return { ok: false, error: "network" };
-    }
+    const prompt = await this.#device.start("caisse.bzh · Navigateur", this.terminalId);
+    // The public relay caps authentication POSTs at ten per minute per IP.
+    // Leave room for the start and a retry without relaxing that limit.
+    return prompt.ok ? { ...prompt, interval: Math.max(8, prompt.interval) } : prompt;
   }
 
-  async devicePoll(deviceCode) {
-    try {
-      const res = await this.#send(null, `${DEVICE_POLL_PATH}?deviceCode=${encodeURIComponent(String(deviceCode || ""))}`, {
-        headers: { Accept: "application/json" },
-      });
-      const j = JSON.parse(res.text || "{}");
-      return { status: String(j.status || "pending"), claimToken: j.claimToken ? String(j.claimToken) : "" };
-    } catch {
-      return { status: "pending", claimToken: "" };
-    }
+  deviceCancel(code) {
+    this.#device.cancel(code);
   }
 
-  async deviceClaim(claimToken) {
-    const state = { cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "", allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false };
-    try {
-      const res = await this.#send(state, DEVICE_CLAIM_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ claimToken: String(claimToken || "") }),
-      });
-      const j = JSON.parse(res.text || "{}");
-      if (!j?.ok || !state.cookie) return { ok: false, error: j?.error || "expired" };
-      const hydrated = await this.#hydrate(state);
+  devicePoll(code) {
+    return this.#device.poll(code, state => this.#hydrate(state), async (state, hydrated) => {
       await this.#commitHydrated(state, hydrated);
       return { ok: true, ...hydrated };
-    } catch (err) {
-      return { ok: false, error: String(err?.message || "network") };
-    }
+    });
   }
 
   async refreshSavedLive() {
@@ -1004,9 +975,9 @@ if (typeof window !== "undefined") {
       return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
     },
     merchantDeviceStart: () => merchant.deviceStart(),
-    merchantDevicePoll: (code) => merchant.devicePoll(code),
-    async merchantDeviceClaim(claimToken) {
-      const res = await merchant.deviceClaim(claimToken);
+    merchantDeviceCancel: (code) => merchant.deviceCancel(code),
+    async merchantDevicePoll(code) {
+      const res = await merchant.devicePoll(code);
       if (res.ok) await dispatch({ merchantBoot: res.boot, tpeEnabled: false, tpeConfig: merchant.loadTpeConfig(), printerConfig: printerSnapshot() });
       return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
     },

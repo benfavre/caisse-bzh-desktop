@@ -11,6 +11,14 @@ La version 2 exécute la caisse avec le moteur **PRISM Native AOT** compilé dan
 | **Application de bureau (`2.3.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
 | **Android (`bzh.caisse.android`)** | PRISM full-AOT (ARM64 JNI `.so`) | Keystore matériel + SQLite WAL signé | Google Play / [caisse.bzh/telecharger/android](https://caisse.bzh/telecharger/android) |
 
+## Se connecter avec son téléphone
+
+1. Sur le poste, ouvrez **Connexion caisse.bzh → Téléphone**.
+2. Scannez le QR code avec votre téléphone. Vous pouvez aussi ouvrir [caisse.bzh/auth/appareil](https://caisse.bzh/auth/appareil) et saisir le code du poste.
+3. Sur votre téléphone, connectez-vous si nécessaire. Vérifiez le compte, le poste et le code affiché, puis touchez **Autoriser cette caisse**. La boutique s’ouvre automatiquement sur le poste.
+
+Le code expire au bout de dix minutes. En cas de refus ou d’interruption, demandez un nouveau code depuis le poste. Pour abandonner, choisissez **Annuler**.
+
 ## Service partagé en préversion
 
 Ouvrez **Poste → Service partagé…** pour suivre des tickets, des tables et la préparation depuis plusieurs écrans. Sur un second poste, utilisez **Poste → Rejoindre un service…** et l’invitation Wi-Fi du poste principal. Sur tablette, scannez le QR web et faites valider le rôle en caisse. Prévoyez une adresse HTTPS de confiance. La reprise automatique exige trois caisses préconfigurées, dont au moins deux joignables. La commande `npm run demo:service` ouvre une caisse et une tablette de formation sur le même ordinateur. Consultez le [guide du service partagé](docs/service-partage.md) pour configurer le Wi-Fi et l’accès distant en HTTPS, puis tester une coupure internet.

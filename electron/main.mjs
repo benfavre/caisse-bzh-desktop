@@ -989,6 +989,8 @@ function createWindow() {
     win.show();
   });
   win.webContents.on("did-finish-load", () => win?.webContents.setZoomFactor(settings.zoom));
+  win.webContents.on("did-start-loading", () => merchant?.deviceCancel());
+  win.webContents.on("render-process-gone", () => merchant?.deviceCancel());
   for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, saveBoundsSoon);
 
   // Pure AOT lock: never navigate away from local aot-app.html.
@@ -1349,10 +1351,10 @@ app.whenReady().then(async () => {
     return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
   });
   ipcMain.handle("merchant:device-start", (event) => { trustedRenderer(event); return merchant.deviceStart(); });
-  ipcMain.handle("merchant:device-poll", (event, deviceCode) => { trustedRenderer(event); return merchant.devicePoll(deviceCode); });
-  ipcMain.handle("merchant:device-claim", async (event, claimToken) => {
+  ipcMain.handle("merchant:device-cancel", (event, code) => { trustedRenderer(event); merchant.deviceCancel(code); });
+  ipcMain.handle("merchant:device-poll", async (event, code) => {
     trustedRenderer(event);
-    const res = await merchant.deviceClaim(claimToken);
+    const res = await merchant.devicePoll(code);
     if (res.ok) {
       const tpeConfig = merchant.loadTpeConfig();
       await aotWorker.dispatch({

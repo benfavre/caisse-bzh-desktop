@@ -1,3 +1,4 @@
+import { DeviceLogin } from "./device-login.mjs";
 import { publicationEnabled, publicationRequest } from "./publication.mjs";
 import { OfflineSales } from "./offline-sales.mjs";
 import { matchesReceipt } from "./receipt.mjs";
@@ -16,9 +17,6 @@ export const CAISSE_ORIGIN = "https://caisse.bzh";
 const LOGIN_PATH = "/api/auth/password-login";
 const OTP_REQUEST_PATH = "/api/auth/otp/request";
 const OTP_VERIFY_PATH = "/api/auth/otp/verify";
-const DEVICE_START_PATH = "/api/auth/device/start";
-const DEVICE_POLL_PATH = "/api/auth/device/poll";
-const DEVICE_CLAIM_PATH = "/api/auth/device/claim";
 const STAFF_PATH = "/api/staff";
 const POS_PATH = "/app/pos";
 const REGISTER_PATH = "/api/register";
@@ -220,6 +218,7 @@ export class MerchantBridge {
   }
 
   clearSavedSession() {
+    this.deviceCancel();
     this.session = null;
     this.getCache.clear();
     this.lastSealedPrint = null;
@@ -388,7 +387,7 @@ export class MerchantBridge {
         signal: AbortSignal.timeout(summaryOnly ? 8_000 : ["/api/offline/lease", "/api/offline/rules"].includes(reqPath) ? 5_000 : 35_000),
       });
       if (summaryOnly && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
-      if ((reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/") || reqPath.startsWith("/api/web-publish?")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
+      if ((reqPath.startsWith("/api/auth/device/") || reqPath === REGISTER_PATH || reqPath.startsWith("/api/offline/") || reqPath.startsWith("/api/web-publish?")) && res.status >= 300 && res.status < 400) return { status: 401, text: "" };
       for (const sc of parseSetCookies(res)) {
         const pair = sc.split(";")[0]?.trim() || "";
         if (pair.startsWith("inkadmin_session=") && TOKEN_RE.test(pair.slice("inkadmin_session=".length))) {
@@ -470,6 +469,7 @@ export class MerchantBridge {
   }
 
   async signInPassword(email, password) {
+    this.deviceCancel();
     const state = {
       cookie: "",
       grant: "",
@@ -494,15 +494,7 @@ export class MerchantBridge {
       return { ok: false, error: j?.status || j?.error || "login_refused" };
     }
     const hydrated = await this.#hydrate(state);
-    state.ready = true;
-    state.summary = hydrated.summary;
-    this.session = state;
-    this.networkOffline = false;
-    this.saveSession(state);
-    this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
-    await this.outbox.prepare(hydrated.boot, true);
-    this.onStatusChange?.(this.statusSummary());
-    return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
+    return this.#commitLogin(state, hydrated);
   }
 
   async otpRequest(phone) {
@@ -521,6 +513,7 @@ export class MerchantBridge {
   }
 
   async otpVerify(challengeId, code) {
+    this.deviceCancel();
     const state = {
       cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "",
       allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false,
@@ -534,81 +527,36 @@ export class MerchantBridge {
       const j = JSON.parse(res.text || "{}");
       if (!j?.ok || !state.cookie) return { ok: false, error: j?.error || "invalid_code" };
       const hydrated = await this.#hydrate(state);
-      state.ready = true;
-      state.summary = hydrated.summary;
-      this.session = state;
-      this.networkOffline = false;
-      this.saveSession(state);
-      this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
-      await this.outbox.prepare(hydrated.boot, true);
-      this.onStatusChange?.(this.statusSummary());
-      return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
+      return await this.#commitLogin(state, hydrated);
     } catch (err) {
       return { ok: false, error: String(err?.message || "network") };
     }
   }
 
-  async deviceStart() {
-    try {
-      const res = await this.#send(null, DEVICE_START_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ platform: "desktop", terminalId: this.terminalId }),
-      });
-      const j = JSON.parse(res.text || "{}");
-      if (!j?.ok) return { ok: false, error: j?.error || "unavailable" };
-      return {
-        ok: true,
-        deviceCode: String(j.deviceCode || j.id || ""),
-        userCode: String(j.userCode || j.code || ""),
-        verifyUrl: String(j.verifyUrl || j.url || `${CAISSE_ORIGIN}/app/appareil`),
-      };
-    } catch {
-      return { ok: false, error: "network" };
-    }
+  async #commitLogin(state, hydrated) {
+    state.ready = true;
+    state.summary = hydrated.summary;
+    this.session = state;
+    this.networkOffline = false;
+    this.saveSession(state);
+    this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
+    await this.outbox.prepare(hydrated.boot, true);
+    this.onStatusChange?.(this.statusSummary());
+    return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
   }
 
-  async devicePoll(deviceCode) {
-    try {
-      const res = await this.#send(null, `${DEVICE_POLL_PATH}?deviceCode=${encodeURIComponent(String(deviceCode || ""))}`, {
-        headers: { Accept: "application/json" },
-      });
-      const j = JSON.parse(res.text || "{}");
-      return {
-        status: String(j.status || "pending"),
-        claimToken: j.claimToken ? String(j.claimToken) : "",
-      };
-    } catch {
-      return { status: "pending", claimToken: "" };
-    }
+  #device = new DeviceLogin((...args) => this.#send(...args));
+
+  deviceStart() {
+    return this.#device.start("caisse.bzh · Ordinateur", this.terminalId);
   }
 
-  async deviceClaim(claimToken) {
-    const state = {
-      cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "",
-      allowed: new Set(), expiresAtMs: Date.now() + 28 * 86400_000, ready: false, offlineCached: false,
-    };
-    try {
-      const res = await this.#send(state, DEVICE_CLAIM_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ claimToken: String(claimToken || "") }),
-      });
-      const j = JSON.parse(res.text || "{}");
-      if (!j?.ok || !state.cookie) return { ok: false, error: j?.error || "expired" };
-      const hydrated = await this.#hydrate(state);
-      state.ready = true;
-      state.summary = hydrated.summary;
-      this.session = state;
-      this.networkOffline = false;
-      this.saveSession(state);
-      this.saveCachedBoot(state.shop, hydrated.summary, hydrated.boot);
-      await this.outbox.prepare(hydrated.boot, true);
-      this.onStatusChange?.(this.statusSummary());
-      return { ok: true, ...hydrated, boot: this.outbox.recover(hydrated.boot) };
-    } catch (err) {
-      return { ok: false, error: String(err?.message || "network") };
-    }
+  deviceCancel(code) {
+    this.#device.cancel(code);
+  }
+
+  devicePoll(code) {
+    return this.#device.poll(code, state => this.#hydrate(state), (state, hydrated) => this.#commitLogin(state, hydrated));
   }
 
   async #sendRegister(session, payload, id) {

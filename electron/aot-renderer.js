@@ -981,11 +981,97 @@
   });
 
   // ── Host Modals (Merchant Sign-In [Password / SMS / QR], Shops, PIN, TPE, Remote Support) ──
-  let devicePollTimer = null;
+  let phoneRequest = null;
+  function cancelPhoneLogin() {
+    const request = phoneRequest;
+    if (!request) return;
+    phoneRequest = null;
+    clearTimeout(request.timer);
+    Promise.resolve(api.merchantDeviceCancel(request.code)).catch(() => {});
+  }
+  window.addEventListener("pagehide", cancelPhoneLogin);
+
+  function showPhoneLogin(body, retry) {
+    body.innerHTML = `
+      <div class="phone-login">
+        <canvas id="m-dev-qr" role="img" aria-label="QR code de connexion" class="hidden"></canvas>
+        <div>
+          <div class="phone-title">Scannez avec votre téléphone</div>
+          <p class="sub">Vérifiez le code sur votre téléphone, puis choisissez « Autoriser cette caisse ».</p>
+          <strong id="m-dev-code" aria-live="polite"></strong>
+          <p id="m-dev-status" class="sub" role="status">Préparation du code…</p>
+        </div>
+      </div>
+      <p class="phone-alt sub hidden">Sans caméra, saisissez ce code sur <b>caisse.bzh/auth/appareil</b>.</p>
+      <div class="host-actions">
+        <button type="button" class="host-btn host-btn-sec" id="m-cancel">Annuler</button>
+        <button type="button" class="host-btn host-btn-pri hidden" id="m-dev-retry">Nouveau code</button>
+      </div>`;
+    body.querySelector("#m-cancel").onclick = closeModal;
+    const again = body.querySelector("#m-dev-retry");
+    again.onclick = retry;
+    const canvas = body.querySelector("#m-dev-qr");
+    const code = body.querySelector("#m-dev-code");
+    const status = body.querySelector("#m-dev-status");
+    const alternative = body.querySelector(".phone-alt");
+    const request = { code: "", timer: null };
+    phoneRequest = request;
+    const fail = reason => {
+      if (phoneRequest !== request) return;
+      cancelPhoneLogin();
+      canvas.classList.add("hidden");
+      alternative.classList.add("hidden");
+      code.textContent = "";
+      body.querySelector(".phone-title").textContent = "Connexion par téléphone";
+      body.querySelector(".phone-login p").classList.add("hidden");
+      status.textContent = ({
+        expired: "Ce code a expiré. Demandez un nouveau code.",
+        denied: "La demande a été refusée sur le téléphone.",
+        rate_limited: "Trop de demandes. Réessayez dans quelques minutes.",
+      })[reason] || "Connexion interrompue. Vérifiez le réseau et demandez un nouveau code.";
+      again.classList.remove("hidden");
+    };
+    (async () => {
+      const start = await api.merchantDeviceStart();
+      if (phoneRequest !== request) return;
+      if (!start?.ok) return fail(start?.error);
+      request.code = start.userCode;
+      const { size, bits } = start.qr;
+      const unit = 5;
+      canvas.width = canvas.height = (size + 8) * unit;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#000";
+      for (let i = 0; i < bits.length; i++) {
+        if (bits[i] === "1") ctx.fillRect((4 + i % size) * unit, (4 + Math.floor(i / size)) * unit, unit, unit);
+      }
+      canvas.classList.remove("hidden");
+      alternative.classList.remove("hidden");
+      code.textContent = start.userCode;
+      status.textContent = "En attente de validation…";
+      // Poll serially. A slow response must never overlap a second approval.
+      const poll = async () => {
+        if (phoneRequest !== request) return;
+        try {
+          const result = await api.merchantDevicePoll(request.code);
+          if (phoneRequest !== request) return;
+          if (result?.ok) {
+            phoneRequest = null;
+            closeModal();
+            showToast(`Connecté · ${result.shopName || "caisse.bzh"}`);
+          } else if (result?.status === "pending") {
+            request.timer = setTimeout(poll, start.interval * 1000);
+          } else fail(result?.status);
+        } catch { fail("network"); }
+      };
+      request.timer = setTimeout(poll, start.interval * 1000);
+    })().catch(() => fail("network"));
+  }
+
   let modalOpener = null;
   function closeModal() {
-    clearInterval(devicePollTimer);
-    devicePollTimer = null;
+    cancelPhoneLogin();
     modalEl.classList.add("hidden");
     modalEl.dataset.sensitive = "0";
     modalEl.replaceChildren();
@@ -1012,8 +1098,7 @@
   });
 
   function showModal(html, { sensitive = false, onMount } = {}) {
-    clearInterval(devicePollTimer);
-    devicePollTimer = null;
+    cancelPhoneLogin();
     if (modalEl.classList.contains("hidden")) modalOpener = document.activeElement;
     appEl.inert = true;
     if (registerBar) registerBar.inert = true;
@@ -1313,8 +1398,7 @@
         };
 
         const renderTab = (tab) => {
-          clearInterval(devicePollTimer);
-          devicePollTimer = null;
+          cancelPhoneLogin();
           setErr("");
           card.querySelectorAll(".host-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
 
@@ -1374,34 +1458,7 @@
               }
             };
           } else if (tab === "device") {
-            body.innerHTML = `
-              <p class="sub">Générez un code à valider depuis votre téléphone déjà connecté sur <strong>caisse.bzh</strong> (idéal avec double authentification).</p>
-              <div id="m-dev-code" class="host-code">…</div>
-              <p id="m-dev-url" class="sub" style="text-align:center;"></p>
-              <div class="host-actions">
-                <button type="button" class="host-btn host-btn-sec" id="m-cancel">Annuler</button>
-              </div>`;
-            body.querySelector("#m-cancel").onclick = closeModal;
-            (async () => {
-              const r = await api.merchantDeviceStart();
-              if (!r?.ok) { setErr(r?.error || "Impossible d'initier l'appairage"); return; }
-              body.querySelector("#m-dev-code").textContent = r.userCode || r.code || "—";
-              body.querySelector("#m-dev-url").textContent = r.verifyUrl || "https://caisse.bzh/app/appareil";
-              devicePollTimer = setInterval(async () => {
-                const p = await api.merchantDevicePoll(r.deviceCode);
-                if (p?.status === "approved" && p.claimToken) {
-                  clearInterval(devicePollTimer);
-                  devicePollTimer = null;
-                  const c = await api.merchantDeviceClaim(p.claimToken);
-                  if (c?.ok) { closeModal(); showToast(`Connecté · ${c.shopName || "caisse.bzh"}`); }
-                  else setErr(c?.error || "Échec de finalisation");
-                } else if (p?.status === "denied" || p?.status === "expired") {
-                  clearInterval(devicePollTimer);
-                  devicePollTimer = null;
-                  setErr(p.status === "denied" ? "Demande refusée" : "Code expiré");
-                }
-              }, 2200);
-            })();
+            showPhoneLogin(body, () => renderTab("device"));
           }
         };
 

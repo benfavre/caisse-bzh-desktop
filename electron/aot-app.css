@@ -816,3 +816,31 @@ body.dark .publication-card {
   .publication-head { padding: 6px 10px; }
   .publication-head .host-btn { min-width: 0; padding: 0 10px; }
 }
+
+/* Sign-in by phone also fits the short landscape displays used at tills. */
+.phone-login { display:flex; align-items:center; gap:16px; }
+.phone-login > div { min-width:0; }
+.phone-login canvas {
+  width: min(164px, 38vw, 36vh);
+  height:auto;
+  flex:none;
+  image-rendering:pixelated;
+  border-radius:8px;
+  outline:1px solid #dfe9e5;
+}
+.phone-title { font-size:15px; font-weight:700; margin-bottom:6px; }
+.phone-login #m-dev-code { display:block; font-size:clamp(18px, 4vw, 24px); letter-spacing:.06em; white-space:nowrap; }
+.phone-login #m-dev-status { margin:4px 0 0; }
+.host-card p.phone-alt { margin:12px 0 0; }
+@media (max-width: 430px) and (min-height: 561px) {
+  .phone-login { flex-direction:column; gap:10px; text-align:center; }
+  .phone-login p.sub { margin-bottom:6px; }
+}
+@media (max-height: 560px), (max-width: 430px) {
+  .host-card:has(.phone-login) { padding:14px; }
+  .host-card:has(.phone-login) > p.sub { display:none; }
+  .host-card:has(.phone-login) .host-tabs button { padding:7px 4px; }
+  .host-card:has(.phone-login) .host-actions { margin-top:10px; }
+  .phone-login { gap:10px; }
+  .phone-login p.sub { font-size:12px; margin-bottom:4px; }
+}
