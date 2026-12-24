@@ -13,6 +13,7 @@ try {
     ["tests/service-smoke.mjs"],
     ["tests/tablet-smoke.mjs"],
     ["tests/today-smoke.mjs"],
+    ["tests/merchant-opening-smoke.mjs"],
     ["tests/publication-smoke.mjs"],
   ]) {
     execFileSync(electron, args, {

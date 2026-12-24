@@ -50,7 +50,7 @@ import { desktopDistribution } from "./distribution.mjs";
 import { changeLabelSetting, DEFAULT_LABEL_FORMAT, LABEL_FORMATS, labelOptions, labelPdfOptions } from "./labels.mjs";
 import { registerPreferences } from "./preferences.mjs";
 import { createJournal } from "./journal.mjs";
-import { resolveAotDir, AotWorkerHost } from "./aot-worker.mjs";
+import { resolveAotDir, AotWorkerHost, isMerchantFrame } from "./aot-worker.mjs";
 import { MerchantBridge } from "./merchant-bridge.mjs";
 import { DesktopRemoteSupport } from "./remote-support.mjs";
 
@@ -1306,7 +1306,47 @@ app.whenReady().then(async () => {
     trustedRenderer(event);
     return merchant.outbox.reviewed(id);
   });
-  ipcMain.handle("merchant:status", (event) => { trustedRenderer(event); return merchant.statusSummary(); });
+  // Preparing the offline queue can outlast the authentication request. Do
+  // not expose a live account over the bakery, even if loading the till fails.
+  let openingShop = false;
+  ipcMain.handle("merchant:status", (event) => {
+    trustedRenderer(event);
+    if (openingShop || (merchant.active() && !isMerchantFrame(currentFrame, merchant.session.summary.shop))) {
+      return { active: false, pendingQueue: 0 };
+    }
+    return merchant.statusSummary();
+  });
+  async function openMerchant(authenticate) {
+    if (openingShop) return { ok: false, error: "Ouverture déjà en cours." };
+    openingShop = true;
+    const before = merchant.session;
+    try {
+      const result = await authenticate();
+      if (!result.ok) return result;
+      const shop = result.boot.shop;
+      if (merchant.session?.shop !== shop.id) throw Error("Shop changed");
+      const tpeConfig = merchant.loadTpeConfig();
+      const frame = await aotWorker.dispatch({
+        merchantBoot: result.boot, trainingTools: true, tab: 0,
+        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
+        tpeConfig, printerConfig: printerConfigSnapshot(),
+      });
+      if (!isMerchantFrame(frame, shop)) throw Error("Missing register frame");
+      return { ok: true, shopName: shop.name || "" };
+    } catch {
+      // Preserve the saved training ticket and all outbox records. A failed
+      // mount must not leave the next operator connected to a hidden account.
+      if (merchant.session && merchant.session !== before) {
+        merchant.signOut();
+        const restore = merchant.loadTrainingCheckpoint();
+        try {
+          await aotWorker.dispatch({ merchantSignOut: true });
+          if (restore) await aotWorker.dispatch({ restore });
+        } catch { log.warn("Register reset unavailable"); }
+      }
+      return { ok: false, status: "unavailable", error: "Ouverture de la boutique impossible. Veuillez réessayer." };
+    } finally { openingShop = false; }
+  }
   ipcMain.handle("merchant:publication", (event, scope, method, op, body) => {
     trustedRenderer(event);
     return merchant.publication(scope, method, op, body);
@@ -1323,62 +1363,22 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("merchant:login", async (event, { email, password }) => {
     trustedRenderer(event);
-    const res = await merchant.signInPassword(email, password);
-    if (res.ok) {
-      const tpeConfig = merchant.loadTpeConfig();
-      await aotWorker.dispatch({
-        merchantBoot: res.boot,
-        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
-        tpeConfig,
-        printerConfig: printerConfigSnapshot(),
-      });
-    }
-    return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
+    return openMerchant(() => merchant.signInPassword(email, password));
   });
   ipcMain.handle("merchant:otp-request", (event, phone) => { trustedRenderer(event); return merchant.otpRequest(phone); });
   ipcMain.handle("merchant:otp-verify", async (event, { challengeId, code }) => {
     trustedRenderer(event);
-    const res = await merchant.otpVerify(challengeId, code);
-    if (res.ok) {
-      const tpeConfig = merchant.loadTpeConfig();
-      await aotWorker.dispatch({
-        merchantBoot: res.boot,
-        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
-        tpeConfig,
-        printerConfig: printerConfigSnapshot(),
-      });
-    }
-    return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
+    return openMerchant(() => merchant.otpVerify(challengeId, code));
   });
   ipcMain.handle("merchant:device-start", (event) => { trustedRenderer(event); return merchant.deviceStart(); });
   ipcMain.handle("merchant:device-cancel", (event, code) => { trustedRenderer(event); merchant.deviceCancel(code); });
   ipcMain.handle("merchant:device-poll", async (event, code) => {
     trustedRenderer(event);
-    const res = await merchant.devicePoll(code);
-    if (res.ok) {
-      const tpeConfig = merchant.loadTpeConfig();
-      await aotWorker.dispatch({
-        merchantBoot: res.boot,
-        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
-        tpeConfig,
-        printerConfig: printerConfigSnapshot(),
-      });
-    }
-    return res.ok ? { ok: true, shopName: res.summary?.shop?.name || "" } : res;
+    return openMerchant(() => merchant.devicePoll(code));
   });
   ipcMain.handle("merchant:switch-shop", async (event, shopId) => {
     trustedRenderer(event);
-    const res = await merchant.switchShop(shopId);
-    if (res.ok) {
-      const tpeConfig = merchant.loadTpeConfig();
-      await aotWorker.dispatch({
-        merchantBoot: res.boot,
-        tpeEnabled: !!tpeConfig.enabled && !!tpeConfig.host,
-        tpeConfig,
-        printerConfig: printerConfigSnapshot(),
-      });
-    }
-    return { ok: !!res.ok };
+    return openMerchant(() => merchant.switchShop(shopId));
   });
   ipcMain.handle("merchant:switch-pin", async (event, pin) => {
     trustedRenderer(event);

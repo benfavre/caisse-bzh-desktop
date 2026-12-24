@@ -47,6 +47,11 @@ export function resolveAotDir({ appPath, resourcesPath, isPackaged, platform = p
   return null;
 }
 
+export function isMerchantFrame(frame, shop) {
+  return !!shop?.id && Array.isArray(frame?.tree) && frame.checkpoint === null &&
+    frame.identity?.name === (shop.name || "caisse.bzh");
+}
+
 export class AotWorkerHost {
   constructor({ workerBin, assetFile, manifestFile, manifest, env, onRequest, onFrame, onError, log }) {
     this.workerBin = workerBin;
@@ -182,10 +187,18 @@ export class AotWorkerHost {
 
   async dispatch(event) {
     const startNs = process.hrtime.bigint();
-    const myEpoch = this.epoch;
     return this.#enqueue(async () => {
       if (this.closed) return null;
+      // A training register owns a demo catalogue, action indexes and frame
+      // caches. Start the merchant at a clean viewport, as on a cold launch.
+      const leaveDemo = !!(event.merchantBoot && this.lastFrame?.checkpoint);
+      if (leaveDemo) await this.close();
       this.startProcess();
+      const myEpoch = this.epoch;
+      if (leaveDemo) {
+        const ready = await this.#rpc({ op: "viewport", ...this.viewportState });
+        if (!ready?.ready) throw Error("Register viewport unavailable");
+      }
       let res = await this.#rpc({ op: "event", event });
       res = await this.#drainPending(res, myEpoch);
       if (!res || !Array.isArray(res.tree)) {
@@ -193,6 +206,9 @@ export class AotWorkerHost {
         return null;
       }
       const decoded = this.decoder.decode(res);
+      if (event.merchantBoot && !isMerchantFrame(decoded, event.merchantBoot.shop)) {
+        throw Error("Unexpected register identity");
+      }
       this.started = true;
       this.lastFrame = decoded;
       const ms = Number(process.hrtime.bigint() - startNs) / 1e6;

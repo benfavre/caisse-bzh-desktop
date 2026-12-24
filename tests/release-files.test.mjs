@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { verifyReleaseFiles } from "../scripts/verify-release-files.mjs";
 import { mergeReleaseArtifacts } from "../scripts/merge-release-artifacts.mjs";
 
-const version = "2.3.2";
+const version = "2.3.3";
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "caisse-feeds-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

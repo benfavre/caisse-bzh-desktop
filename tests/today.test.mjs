@@ -28,7 +28,7 @@ async function fixture(t) {
     if (url.pathname.startsWith("/api/offline/")) return Response.json({ ok: false }, { status: 403 });
     f.calls.push({ url, options });
     if (f.serve) return f.serve(url);
-    return Response.json({ ok: true, shopId: f.boot.shop.id, summary: { count: 1, refs: ["R-0021", "private@example.test"],
+    return Response.json({ ok: true, shopId: f.boot.shop.id, summary: { count: 1, refs: ["C-0021", "private@example.test"],
       variant: "Marine / XS", customer: "private@example.test" } });
   } });
   b.session = { ready: true, shop: f.boot.shop.id, cookie: "test", context: "fixture" };
@@ -42,7 +42,8 @@ test("today requests use server opt-in, current shop and staff, never the offlin
   assert.equal(calls.length, 0);
   const { rows } = await b.readToday(scope);
   assert.deepEqual(rows.map(r => b.todayModule(scope, r.key)), ["/app/pos/online-orders", "/app/pos/mises-de-cote", "/app/pos/retouches", "/app/pos/commandes"]);
-  assert.equal(rows.at(-1).hint, "R-0021 · Marine / XS");
+  assert.equal(rows.at(-1).hint, "Commande C-0021");
+  assert.doesNotMatch(JSON.stringify(rows), /Marine|XS/);
   assert.doesNotMatch(JSON.stringify(rows), /private|@example|cookie/);
   assert.deepEqual(calls.map(c => c.url.pathname), ["/api/web-commandes", "/api/holds", "/api/alterations", "/api/special-orders"]);
   for (const { url, options } of calls) {
@@ -160,4 +161,27 @@ test("Publication web binds requests to the current Manage shop and never queues
   assert.equal(b.statusSummary().publicationScope, null);
   assert.equal((await b.publication(scope, "GET", "list")).ok, false);
   assert.equal(calls.length, 4);
+});
+
+test("received orders show the order number and notification, never a catalogue variant", async t => {
+  const f = await fixture(t);
+  for (const [withoutNotice, label] of [[0, "Avis envoyé"], [1, "Avis à envoyer"]]) {
+    f.serve = () => Response.json({ ok: true, shopId: f.boot.shop.id,
+      summary: { count: 1, refs: ["C-0003"], withoutNotice, variant: "Marine / XS" } });
+    const row = (await f.b.readToday(f.scope)).rows.at(-1);
+    assert.equal(row.hint, "Commande C-0003 · " + label);
+    assert.equal(row.urgent, withoutNotice === 1);
+  }
+});
+
+test("a worker restart in the same process keeps the signed-in shop without disk credentials", async t => {
+  const { b, boot: source } = await fixture(t);
+  b.loadSavedSession = () => null;
+  b.loadCachedBoot = () => null;
+  const restored = await b.restoreCachedForInstantBoot();
+  assert.equal(restored.boot.shop.id, source.shop.id);
+  assert.equal(restored.boot.liveMerchant, true);
+  assert.equal(restored.boot.offlineCached, false);
+  b.signOut();
+  assert.equal(await b.restoreCachedForInstantBoot(), null);
 });
