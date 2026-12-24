@@ -844,3 +844,21 @@ body.dark .publication-card {
   .phone-login { gap:10px; }
   .phone-login p.sub { font-size:12px; margin-bottom:4px; }
 }
+
+/* A till link selects the shop before any of the three sign-in methods. */
+.login-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+.login-head h2 { margin:0; flex:none; }
+#m-link { min-width:0; min-height:36px; padding:6px 10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:13px; }
+.host-card:has(.login-head) .host-actions { flex-wrap:wrap; }
+@media (max-width: 485px), (max-height: 560px) {
+  .login-head h2 span, .host-card:has(.login-head) > p.sub { display:none; }
+  .host-card:has(.login-head) { padding:14px; }
+  .host-card:has(.login-head) .host-tabs button { padding:7px 4px; }
+  .host-card:has(.login-head) .host-actions { margin-top:10px; }
+  .host-card:has(.login-head) .host-actions button { padding-inline:9px; font-size:13px; }
+}
+@media (max-height: 405px) {
+  .login-head { margin-bottom:4px; }
+  .host-card:has(.login-head) .host-tabs { margin-bottom:8px; }
+  .host-card:has(.login-head) .host-error { margin:4px 0 0; padding:5px 8px; }
+}

@@ -11,6 +11,14 @@ La version 2 exécute la caisse avec le moteur **PRISM Native AOT** compilé dan
 | **Application de bureau (`2.3.x`)** | Electron + worker AOT compilé (Perry `0.5.1665` ou Bun `1.5` AOT) | Trousseau système + journal signé P-256 | GitHub Releases (NSIS, DMG/ZIP, AppImage) + Microsoft Store |
 | **Android (`bzh.caisse.android`)** | PRISM full-AOT (ARM64 JNI `.so`) | Keystore matériel + SQLite WAL signé | Google Play / [caisse.bzh/telecharger/android](https://caisse.bzh/telecharger/android) |
 
+## Rejoindre la boutique de son équipe sur ordinateur
+
+1. Ouvrez le lien de caisse fourni par votre équipe dans le navigateur. Utilisez l’adresse indiquée sur votre fiche d’équipe et validez votre adresse si un message vous le demande.
+2. Sur l’application de bureau, choisissez **Connexion caisse.bzh → Lien boutique**. Collez le lien de la forme `https://caisse.bzh/app/s/…/pos`, puis choisissez **Utiliser le lien**.
+3. Connectez-vous avec votre compte personnel par mot de passe, code SMS ou téléphone. Vérifiez le nom de la boutique au-dessus du catalogue avant d’encaisser.
+
+Le lien désigne la boutique. La caisse contrôle vos droits à la connexion et conserve votre rôle existant. Aucun accès à Manage n’est ajouté. Pour revenir au choix habituel avant de vous connecter, cliquez sur la boutique sélectionnée puis sur **Retirer**. Sur un poste partagé, déconnectez-vous en fin de service.
+
 ## Se connecter avec son téléphone
 
 1. Sur le poste, ouvrez **Connexion caisse.bzh → Téléphone**.

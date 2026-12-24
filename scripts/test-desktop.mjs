@@ -14,6 +14,7 @@ try {
     ["tests/tablet-smoke.mjs"],
     ["tests/today-smoke.mjs"],
     ["tests/merchant-opening-smoke.mjs"],
+    ["tests/merchant-opening-smoke.mjs", "--team-shop"],
     ["tests/publication-smoke.mjs"],
   ]) {
     execFileSync(electron, args, {

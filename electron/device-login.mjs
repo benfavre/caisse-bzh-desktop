@@ -36,9 +36,11 @@ export class DeviceLogin {
     this.#current = null;
   }
 
-  async start(deviceName, terminalId) {
+  async start(deviceName, terminalId, scope = "") {
     this.cancel();
-    const flow = {};
+    // Keep the selected till with this specific approval request. Never put
+    // it in the QR, the challenge payload, or a later request.
+    const flow = { scope };
     this.#current = flow;
     try {
       const res = await this.send(null, "/api/auth/device/start", post({ deviceName, terminalId }));
@@ -99,10 +101,13 @@ export class DeviceLogin {
       // Approval consumes the one-time request and sets the session cookie
       // on this response. The separate QR handoff/claim flow is unrelated.
       if (j?.ok !== true || j.status !== "approved" || !state.cookie) return { ok: false, status: "unavailable" };
-      const hydrated = await hydrate(state);
+      const hydrated = await hydrate(state, flow.scope);
       if (!active()) return { ok: false, status: "expired" };
       return await commit(state, hydrated);
-    } catch {
+    } catch (error) {
+      if (flow.scope && ["forbidden", "shop_mismatch", "no_shop"].includes(error?.message)) {
+        return { ok: false, status: "shop_unavailable" };
+      }
       // A lost response could already have consumed the code. Require an
       // explicit new request instead of retrying an ambiguous approval.
       return { ok: false, status: "unavailable" };
