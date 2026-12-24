@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const profile = join(process.env.SMOKE_PROFILE, "opening");
+const profile = join(process.env.SMOKE_PROFILE, process.argv.includes("--team-shop") ? "opening-team" : "opening");
 assert.ok(profile);
 const root = fileURLToPath(new URL("../", import.meta.url));
 app.setPath("userData", profile);
@@ -45,11 +45,18 @@ const boot = {
   state: { training: false, shift: null, tickets: {}, tables: {}, summary: { salesCount: 0 }, sales: [] },
 };
 
-globalThis.fetch = async target => {
+const scoped = process.argv.includes("--team-shop");
+const selectedPath = scoped ? "/app/s/fixture/pos" : "/app/pos";
+const visits = [];
+globalThis.fetch = async (target, init) => {
   const path = new URL(target).pathname;
   if (path === "/api/auth/password-login") return Response.json({ ok: true },
     { headers: { "Set-Cookie": "inkadmin_session=mock.fixture; HttpOnly; Secure" } });
-  if (path === "/app/pos") return new Response('<script id="pos-boot">' + JSON.stringify(boot) + '</script>');
+  if (path.startsWith("/app/")) visits.push(path);
+  if (path === selectedPath) {
+    if (scoped) assert.equal(init.headers["X-Pos-Scope"], "fixture");
+    return new Response('<script id="pos-boot">' + JSON.stringify(boot) + '</script>');
+  }
   return Response.json({ ok: false }, { status: 403 });
 };
 
@@ -74,6 +81,10 @@ async function run() {
   await until(async () => (await text()).includes("Fournil"), "training catalogue");
   win.webContents.send("aot:modal", "merchant");
   await until(() => js('!!document.querySelector("#m-email")'), "sign-in");
+  if (scoped) {
+    await js('document.querySelector("#m-link").click(); document.querySelector("#m-shop-url").value="https://caisse.bzh/app/s/fixture/pos"; document.querySelector("#m-apply").click()');
+    await until(() => js('document.querySelector("#m-link")?.textContent.includes("fixture") && !!document.querySelector("#m-email")'), "team shop");
+  }
   await js('document.querySelector("#m-email").value="test@example.invalid"; document.querySelector("#m-pass").value="fixture"; document.querySelector("#m-submit").click()');
   await until(() => blocked, "mount request");
   assert.equal((await status())[0], false);
@@ -85,6 +96,8 @@ async function run() {
   assert.deepEqual(await status(), [true, shop.name]);
   assert.doesNotMatch(await text(), /Fournil|Baguette|DÉMO PARTAGÉE/i);
   assert.match(await text(), /Chapeau/);
+  assert.deepEqual(visits, [selectedPath, selectedPath]);
+  if (scoped) console.log("Team shop OK: selected path preserved on retry");
   console.log("Merchant opening OK: delayed mount, failed mount, retry, live catalogue and matching account");
 }
 run().then(() => app.exit(0)).catch(e => { console.error(e); app.exit(1); });

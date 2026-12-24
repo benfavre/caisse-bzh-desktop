@@ -51,7 +51,7 @@ import { changeLabelSetting, DEFAULT_LABEL_FORMAT, LABEL_FORMATS, labelOptions, 
 import { registerPreferences } from "./preferences.mjs";
 import { createJournal } from "./journal.mjs";
 import { resolveAotDir, AotWorkerHost, isMerchantFrame } from "./aot-worker.mjs";
-import { MerchantBridge } from "./merchant-bridge.mjs";
+import { MerchantBridge, shopScopeFromLink } from "./merchant-bridge.mjs";
 import { DesktopRemoteSupport } from "./remote-support.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1333,7 +1333,7 @@ app.whenReady().then(async () => {
       });
       if (!isMerchantFrame(frame, shop)) throw Error("Missing register frame");
       return { ok: true, shopName: shop.name || "" };
-    } catch {
+    } catch (error) {
       // Preserve the saved training ticket and all outbox records. A failed
       // mount must not leave the next operator connected to a hidden account.
       if (merchant.session && merchant.session !== before) {
@@ -1343,6 +1343,9 @@ app.whenReady().then(async () => {
           await aotWorker.dispatch({ merchantSignOut: true });
           if (restore) await aotWorker.dispatch({ restore });
         } catch { log.warn("Register reset unavailable"); }
+      }
+      if (["forbidden", "shop_mismatch", "no_shop"].includes(error?.message)) {
+        return { ok: false, status: "shop_unavailable", error: "Boutique inaccessible. Vérifiez le lien et le compte utilisé." };
       }
       return { ok: false, status: "unavailable", error: "Ouverture de la boutique impossible. Veuillez réessayer." };
     } finally { openingShop = false; }
@@ -1361,16 +1364,20 @@ app.whenReady().then(async () => {
     if (!path) return false;
     return !!(await aotWorker.dispatch({ openModule: path }));
   });
-  ipcMain.handle("merchant:login", async (event, { email, password }) => {
+  ipcMain.handle("merchant:shop-link", (event, link) => {
     trustedRenderer(event);
-    return openMerchant(() => merchant.signInPassword(email, password));
+    return shopScopeFromLink(link);
+  });
+  ipcMain.handle("merchant:login", async (event, { email, password, scope }) => {
+    trustedRenderer(event);
+    return openMerchant(() => merchant.signInPassword(email, password, scope));
   });
   ipcMain.handle("merchant:otp-request", (event, phone) => { trustedRenderer(event); return merchant.otpRequest(phone); });
-  ipcMain.handle("merchant:otp-verify", async (event, { challengeId, code }) => {
+  ipcMain.handle("merchant:otp-verify", async (event, { challengeId, code, scope }) => {
     trustedRenderer(event);
-    return openMerchant(() => merchant.otpVerify(challengeId, code));
+    return openMerchant(() => merchant.otpVerify(challengeId, code, scope));
   });
-  ipcMain.handle("merchant:device-start", (event) => { trustedRenderer(event); return merchant.deviceStart(); });
+  ipcMain.handle("merchant:device-start", (event, scope) => { trustedRenderer(event); return merchant.deviceStart(scope); });
   ipcMain.handle("merchant:device-cancel", (event, code) => { trustedRenderer(event); merchant.deviceCancel(code); });
   ipcMain.handle("merchant:device-poll", async (event, code) => {
     trustedRenderer(event);

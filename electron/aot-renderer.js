@@ -999,7 +999,7 @@
   }
   window.addEventListener("pagehide", cancelPhoneLogin);
 
-  function showPhoneLogin(body, retry) {
+  function showPhoneLogin(body, retry, scope) {
     body.innerHTML = `
       <div class="phone-login">
         <canvas id="m-dev-qr" role="img" aria-label="QR code de connexion" class="hidden"></canvas>
@@ -1035,12 +1035,13 @@
       status.textContent = ({
         expired: "Ce code a expiré. Demandez un nouveau code.",
         denied: "La demande a été refusée sur le téléphone.",
+        shop_unavailable: "Boutique inaccessible. Vérifiez le lien et le compte utilisé.",
         rate_limited: "Trop de demandes. Réessayez dans quelques minutes.",
       })[reason] || "Connexion interrompue. Vérifiez le réseau et demandez un nouveau code.";
       again.classList.remove("hidden");
     };
     (async () => {
-      const start = await api.merchantDeviceStart();
+      const start = await api.merchantDeviceStart(scope);
       if (phoneRequest !== request) return;
       if (!start?.ok) return fail(start?.error);
       request.code = start.userCode;
@@ -1385,7 +1386,10 @@
     }
 
     showModal(`
-      <h2>Connexion caisse.bzh</h2>
+      <div class="login-head">
+        <h2>Connexion<span> caisse.bzh</span></h2>
+        ${api.merchantShopLink ? '<button type="button" class="host-btn host-btn-sec" id="m-link">Lien boutique</button>' : ""}
+      </div>
       <p class="sub">Sur un poste partagé, déconnectez-vous en fin de service.</p>
       <div class="host-tabs">
         <button type="button" data-tab="password" class="${initialTab === "password" ? "active" : ""}">Mot de passe</button>
@@ -1393,7 +1397,7 @@
         <button type="button" data-tab="device" class="${initialTab === "device" ? "active" : ""}">Téléphone</button>
       </div>
       <div id="m-body"></div>
-      <div id="m-err" class="host-error hidden"></div>
+      <div id="m-err" class="host-error hidden" role="alert"></div>
     `, {
       sensitive: true,
       onMount(card) {
@@ -1405,7 +1409,56 @@
           err.classList.remove("hidden");
         };
 
+        const linkButton = card.querySelector("#m-link");
+        const tabs = card.querySelector(".host-tabs");
+        let shopScope = "";
+        let activeTab = initialTab;
+        if (linkButton) linkButton.onclick = () => {
+          if (body.querySelector("#m-submit:disabled, #m-otp-btn:disabled")) return;
+          cancelPhoneLogin();
+          setErr("");
+          linkButton.classList.add("hidden");
+          tabs.classList.add("hidden");
+          body.innerHTML = `
+            <div class="host-field">
+              <label for="m-shop-url">Lien de la caisse</label>
+              <input id="m-shop-url" type="url" autocomplete="off" spellcheck="false" maxlength="128"
+                placeholder="https://caisse.bzh/app/s/…/pos" aria-describedby="m-shop-help">
+            </div>
+            <p class="sub" id="m-shop-help">Collez le lien de votre boutique, puis connectez-vous avec l’adresse connue de votre équipe.</p>
+            <div class="host-actions">
+              <button type="button" class="host-btn host-btn-sec" id="m-back">Retour</button>
+              ${shopScope ? '<button type="button" class="host-btn host-btn-sec" id="m-clear">Retirer</button>' : ""}
+              <button type="button" class="host-btn host-btn-pri" id="m-apply">Utiliser le lien</button>
+            </div>`;
+          const input = body.querySelector("#m-shop-url");
+          if (shopScope) input.value = "https://caisse.bzh/app/s/" + shopScope + "/pos";
+          input.focus();
+          input.select();
+          const done = (scope) => {
+            shopScope = scope;
+            linkButton.textContent = scope ? "Boutique · " + scope : "Lien boutique";
+            linkButton.title = scope ? "Modifier la boutique " + scope : "Ouvrir une boutique par lien";
+            linkButton.classList.remove("hidden");
+            tabs.classList.remove("hidden");
+            renderTab(activeTab);
+          };
+          body.querySelector("#m-back").onclick = () => done(shopScope);
+          const clear = body.querySelector("#m-clear");
+          if (clear) clear.onclick = () => done("");
+          const apply = async () => {
+            const scope = await api.merchantShopLink(input.value).catch(() => null);
+            if (!input.isConnected) return;
+            if (scope) return done(scope);
+            setErr("Utilisez le lien de la caisse au format https://caisse.bzh/app/s/…/pos.");
+            input.focus();
+          };
+          body.querySelector("#m-apply").onclick = apply;
+          input.onkeydown = e => { if (e.key === "Enter") apply(); };
+        };
+
         const renderTab = (tab) => {
+          activeTab = tab;
           cancelPhoneLogin();
           setErr("");
           card.querySelectorAll(".host-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -1427,7 +1480,7 @@
               if (btn.disabled) return;
               btn.disabled = true; setErr("");
               btn.textContent = "Ouverture de la boutique…";
-              const res = await api.merchantLogin(email.value.trim(), pass.value).catch(() => null);
+              const res = await api.merchantLogin(email.value.trim(), pass.value, shopScope).catch(() => null);
               btn.disabled = false;
               btn.textContent = "Se connecter";
               if (res?.ok) { closeModal(); showToast(`Connecté · ${res.shopName || "caisse.bzh"}`); }
@@ -1462,14 +1515,14 @@
                   otp.focus();
                 } else setErr(r?.error || "Envoi du SMS impossible");
               } else {
-                const r = await api.merchantOtpVerify(challengeId, otp.value.trim());
+                const r = await api.merchantOtpVerify(challengeId, otp.value.trim(), shopScope);
                 btn.disabled = false;
                 if (r?.ok) { closeModal(); showToast(`Connecté · ${r.shopName || "caisse.bzh"}`); }
                 else setErr(r?.error || "Code invalide");
               }
             };
           } else if (tab === "device") {
-            showPhoneLogin(body, () => renderTab("device"));
+            showPhoneLogin(body, () => renderTab("device"), shopScope);
           }
         };
 

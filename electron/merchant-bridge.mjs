@@ -27,6 +27,22 @@ const POS_PATH_RE = /^\/app\/s\/([a-z0-9_]{1,64})\/pos$/;
 const META_RE = /<meta\s+name=["']pos-verified-context["']\s+content=["']([A-Za-z0-9_.-]{1,2048})["']\s+data-pos-shop=["'](shop_[a-z0-9_]{1,75})["']\s*\/?>/;
 const BOOT_RE = /<script\b[^>]*\sid=["']pos-boot["'][^>]*>([\s\S]*?)<\/script>/;
 
+// Only accept a public till address. It selects a shop, never grants access.
+// Requests still go to the fixed application origin and require server authorization.
+export function shopScopeFromLink(link) {
+  if (typeof link !== "string") return null;
+  const text = link.trim();
+  if (!text) return "";
+  if (!text.startsWith(CAISSE_ORIGIN + "/")) return null;
+  return POS_PATH_RE.exec(text.slice(CAISSE_ORIGIN.length).replace(/\/$/, ""))?.[1] ?? null;
+}
+
+function validShopScope(id) {
+  return typeof id === "string" && (id === "" || /^[a-z0-9_]{1,64}$/.test(id));
+}
+
+const invalidShop = { ok: false, error: "Lien de caisse invalide." };
+
 export const ALLOWED_REGISTER_OPS = new Set([
   "saveTicket", "settle", "voidTicket", "openShift", "closeShift",
   "moveTicket", "reserve", "clearReserve", "reprint", "printEntry",
@@ -436,7 +452,14 @@ export class MerchantBridge {
     throw new Error("too_many_redirects");
   }
 
-  async #hydrate(state) {
+  async #hydrate(state, scope = "") {
+    if (scope) {
+      // Do this only after authentication. Pin the requested shop before
+      // following redirects, even if the user's personal account owns a till.
+      state.shop = "shop_" + scope;
+      state.posPath = "/app/s/" + scope + "/pos";
+      state.context = scope;
+    }
     const expectedShop = state.shop;
     const target = state.posPath && POS_PATH_RE.test(state.posPath)
       ? state.posPath
@@ -454,7 +477,9 @@ export class MerchantBridge {
     const selected = String(boot.shop?.id || "");
     if (!SHOP_RE.test(selected)) throw new Error("invalid_context");
     const mm = META_RE.exec(res.text);
-    if ((expectedShop && selected !== expectedShop) || (mm && mm[2] !== selected)) throw new Error("shop_mismatch");
+    const scoped = POS_PATH_RE.exec(state.posPath || "");
+    if ((expectedShop && selected !== expectedShop) || (mm && mm[2] !== selected) ||
+        (scoped && selected !== "shop_" + scoped[1])) throw new Error("shop_mismatch");
     if (mm && mm[2] === selected) {
       state.context = mm[1];
     }
@@ -479,7 +504,8 @@ export class MerchantBridge {
     return { summary, boot: mergedBoot };
   }
 
-  async signInPassword(email, password) {
+  async signInPassword(email, password, scope = "") {
+    if (!validShopScope(scope)) return invalidShop;
     this.deviceCancel();
     const state = {
       cookie: "",
@@ -504,7 +530,7 @@ export class MerchantBridge {
     if (!j?.ok || !state.cookie) {
       return { ok: false, error: j?.status || j?.error || "login_refused" };
     }
-    const hydrated = await this.#hydrate(state);
+    const hydrated = await this.#hydrate(state, scope);
     return this.#commitLogin(state, hydrated);
   }
 
@@ -523,7 +549,8 @@ export class MerchantBridge {
     }
   }
 
-  async otpVerify(challengeId, code) {
+  async otpVerify(challengeId, code, scope = "") {
+    if (!validShopScope(scope)) return invalidShop;
     this.deviceCancel();
     const state = {
       cookie: "", grant: "", staffId: "", shop: "", posPath: "", context: "",
@@ -537,9 +564,12 @@ export class MerchantBridge {
       });
       const j = JSON.parse(res.text || "{}");
       if (!j?.ok || !state.cookie) return { ok: false, error: j?.error || "invalid_code" };
-      const hydrated = await this.#hydrate(state);
+      const hydrated = await this.#hydrate(state, scope);
       return await this.#commitLogin(state, hydrated);
     } catch (err) {
+      if (scope && ["forbidden", "shop_mismatch", "no_shop"].includes(err?.message)) {
+        return { ok: false, error: "Boutique inaccessible. Vérifiez le lien et le compte utilisé." };
+      }
       return { ok: false, error: String(err?.message || "network") };
     }
   }
@@ -558,8 +588,9 @@ export class MerchantBridge {
 
   #device = new DeviceLogin((...args) => this.#send(...args));
 
-  deviceStart() {
-    return this.#device.start("caisse.bzh · Ordinateur", this.terminalId);
+  deviceStart(scope = "") {
+    if (!validShopScope(scope)) return invalidShop;
+    return this.#device.start("caisse.bzh · Ordinateur", this.terminalId, scope);
   }
 
   deviceCancel(code) {
@@ -567,7 +598,7 @@ export class MerchantBridge {
   }
 
   devicePoll(code) {
-    return this.#device.poll(code, state => this.#hydrate(state), (state, hydrated) => this.#commitLogin(state, hydrated));
+    return this.#device.poll(code, (state, scope) => this.#hydrate(state, scope), (state, hydrated) => this.#commitLogin(state, hydrated));
   }
 
   async #sendRegister(session, payload, id) {

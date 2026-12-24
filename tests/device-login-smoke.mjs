@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import jsQR from "jsqr";
-import { MerchantBridge } from "../electron/merchant-bridge.mjs";
+import { MerchantBridge, shopScopeFromLink } from "../electron/merchant-bridge.mjs";
 
 const root = fileURLToPath(new URL("../electron/", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "caisse-phone-smoke-"));
@@ -30,7 +30,7 @@ const bridge = new MerchantBridge({
       return Response.json({ ok: phase !== "denied", status: phase }, phase === "approved" ?
         { headers: { "Set-Cookie": "inkadmin_session=mock.fixture; HttpOnly; Secure" } } : {});
     }
-    if (path === "/app/pos") return new Response('<script id="pos-boot">' + JSON.stringify({
+    if (path === "/app/s/fixture/pos") return new Response('<script id="pos-boot">' + JSON.stringify({
       shop, shops: [shop], state: { training: true, sales: [], tickets: {} },
     }) + '</script>');
     if (path.startsWith("/api/offline/")) return Response.json({ ok: false }, { status: 403 });
@@ -40,7 +40,8 @@ const bridge = new MerchantBridge({
 ipcMain.handle("aot:boot", () => ({ frame: { tree: ["main", {}, [], -1, {}] } }));
 ipcMain.handle("aot:resize", () => ({}));
 ipcMain.handle("merchant:status", () => ({ active: false }));
-ipcMain.handle("merchant:device-start", () => bridge.deviceStart());
+ipcMain.handle("merchant:shop-link", (_, link) => shopScopeFromLink(link));
+ipcMain.handle("merchant:device-start", (_, scope) => bridge.deviceStart(scope));
 ipcMain.handle("merchant:device-cancel", (_, code) => bridge.deviceCancel(code));
 ipcMain.handle("merchant:device-poll", async (_, code) => {
   const result = await bridge.devicePoll(code);
@@ -79,6 +80,28 @@ async function smoke() {
   await until('document.querySelector("#m-email") !== null');
   const start = () => run("document.querySelector('[data-tab=device]').click()");
   const ready = () => until('document.querySelector("#m-dev-code")?.textContent === "ABCD-2345"');
+  await run('document.querySelector("#m-link").click()');
+  for (const [width, height] of [[320,480], [640,360], [800,480]]) {
+    win.setContentSize(width, height);
+    await until(`innerWidth === ${width} && innerHeight === ${height}`);
+    const sizes = await run(`(() => {
+      const c = document.querySelector(".host-card");
+      return [c.scrollWidth-c.clientWidth, c.scrollHeight-c.clientHeight];
+    })()`);
+    assert.deepEqual(sizes, [0,0]);
+    if (process.env.PHONE_PREVIEW_DIR) writeFileSync(join(process.env.PHONE_PREVIEW_DIR, "link-" + width + ".png"), (await wc.capturePage()).toPNG());
+  }
+  await run('document.querySelector("#m-shop-url").value = "https://example.invalid/app/s/fixture/pos"; document.querySelector("#m-apply").click()');
+  await until('!document.querySelector("#m-err").classList.contains("hidden")');
+  assert.equal(bridge.session, null);
+  const setLink = () => run('document.querySelector("#m-shop-url").value = "https://caisse.bzh/app/s/fixture/pos"; document.querySelector("#m-apply").click()');
+  await setLink();
+  await until('document.querySelector("#m-email") !== null');
+  await run('document.querySelector("#m-link").click(); document.querySelector("#m-clear").click()');
+  assert.equal(await run('document.querySelector("#m-link").textContent'), "Lien boutique");
+  await run('document.querySelector("#m-link").click()');
+  await setLink();
+  await until('document.querySelector("#m-email") !== null');
   await start();
   await ready();
   assert.ok(masked);
@@ -127,6 +150,7 @@ async function smoke() {
   await ready();
   await until('document.querySelector("#toast").textContent.includes("Connecté · Essai")');
   assert.equal(bridge.session.shop, shop.id);
+  assert.equal(bridge.session.posPath, "/app/s/fixture/pos");
   assert.equal(polls, before + 2);
   assert.equal(await run('document.querySelector("#host-modal").classList.contains("hidden")'), true);
   win.destroy();

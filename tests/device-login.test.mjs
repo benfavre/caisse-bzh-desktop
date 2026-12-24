@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import jsQR from "jsqr";
-import { MerchantBridge } from "../electron/merchant-bridge.mjs";
+import { MerchantBridge, shopScopeFromLink } from "../electron/merchant-bridge.mjs";
 import { BrowserMerchantBridge } from "../web/web-bridge.mjs";
 
 const code = "ABCD-2345";
@@ -45,7 +45,9 @@ function fixture(t, web = false) {
     const url = new URL(target);
     calls.push({ path: url.pathname + url.search, init });
     let data, setCookie = [], status = 200;
-    if (url.pathname === "/api/auth/password-login") {
+    if (f.accept && ["/api/auth/password-login", "/api/auth/otp/verify"].includes(url.pathname)) {
+      data = { ok: true }; setCookie = [cookie];
+    } else if (url.pathname === "/api/auth/password-login") {
       status = 401;
       data = { ok: false, error: "Email ou mot de passe incorrect." };
     } else if (url.pathname === "/api/auth/device/start") {
@@ -53,7 +55,8 @@ function fixture(t, web = false) {
       status = f.startStatus || status;
     } else if (url.pathname === "/api/auth/device/poll") {
       [data, setCookie = [], status = 200] = await f.poll();
-    } else if (url.pathname === "/app/pos") {
+    } else if (url.pathname === "/app/pos" || url.pathname === "/app/s/fixture/pos") {
+      status = f.shopStatus || status;
       data = '<script id="pos-boot">' + JSON.stringify(await f.bootstrap()) + '</script>';
     } else if (url.pathname.startsWith("/api/offline/")) {
       data = { ok: false };
@@ -207,4 +210,85 @@ test("switching to password preserves plus addresses and clears the pending phon
   assert.equal((await b.devicePoll(code)).status, "expired");
   assert.equal(f.calls.length, 2);
   assert.equal(b.session, null);
+});
+
+test("the shop selector accepts only an exact public till URL and rejects invalid IPC scopes before authentication", async t => {
+  const valid = "https://caisse.bzh/app/s/one_2/pos";
+  assert.equal(shopScopeFromLink("  " + valid + "/ "), "one_2");
+  assert.equal(shopScopeFromLink(""), "");
+  for (const link of [null, 1, "http://caisse.bzh/app/s/one/pos", "https://other.invalid/app/s/one/pos",
+      valid + "?account=one", valid + "#other", valid.replace("one_2", "a".repeat(65)), valid.replace("one_2", "bad/id")]) {
+    assert.equal(shopScopeFromLink(link), null);
+  }
+  const f = fixture(t);
+  for (const invalid of ["../wrong", null, 123, "multi\nline", valid]) {
+    assert.equal((await f.bridge.signInPassword("me@example.test", "fixture", invalid)).ok, false);
+    assert.equal((await f.bridge.otpVerify("id", "000000", invalid)).ok, false);
+    assert.equal((await f.bridge.deviceStart(invalid)).ok, false);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+for (const method of ["password", "sms", "phone"]) {
+  test("a personal " + method + " sign-in opens the selected shop with the existing roster role and keeps the address on refresh", async t => {
+    const f = fixture(t), b = f.bridge;
+    f.accept = true;
+    f.bootstrap = () => ({ ...boot, staff: { name: "Essai", role: "Gérant" } });
+    let result;
+    if (method === "password") result = await b.signInPassword("staff@example.test", "test", "fixture");
+    if (method === "sms") result = await b.otpVerify("challenge", "123456", "fixture");
+    if (method === "phone") {
+      const flow = await b.deviceStart("fixture");
+      assert.equal(decode(flow.qr), start.verificationUrl);
+      f.poll = () => [approved, [cookie]];
+      result = await b.devicePoll(code);
+    }
+    assert.equal(result.ok, true);
+    assert.equal(result.summary.staff.role, "Gérant");
+    assert.equal(b.loadSavedSession().posPath, "/app/s/fixture/pos");
+    assert.equal((await b.refreshSavedLive()).ok, true);
+    const selected = f.calls.filter(c => c.path.startsWith("/app/"));
+    assert.deepEqual(selected.map(c => c.path), ["/app/s/fixture/pos", "/app/s/fixture/pos"]);
+    for (const c of selected) {
+      assert.equal(c.init.headers["X-Pos-Scope"], "fixture");
+      assert.equal(c.init.headers["X-Pos-Shop"], "shop_fixture");
+    }
+    for (const c of f.calls.filter(c => c.path.startsWith("/api/auth/"))) {
+      assert.equal(c.init.headers["X-Pos-Scope"], undefined);
+      assert.equal(c.init.headers["X-Pos-Shop"], undefined);
+      assert.ok(!c.init.body.includes("fixture"));
+    }
+    assert.ok(!f.calls.some(c => c.path.includes("manage")));
+  });
+}
+
+test("a denied, mismatched or demo shop cannot silently open the personal home till or save a session", async t => {
+  const f = fixture(t), b = f.bridge;
+  f.accept = true;
+  f.poll = () => [approved, [cookie]];
+  for (const [status, response, error] of [
+    [403, boot, "forbidden"],
+    [200, { ...boot, shop: { id: "shop_other", name: "Unrelated" } }, "shop_mismatch"],
+    [200, { ...boot, state: { demo: "shared" } }, "forbidden"],
+    [200, { noShop: true }, "no_shop"],
+  ]) {
+    f.shopStatus = status;
+    f.bootstrap = () => response;
+    await assert.rejects(b.signInPassword("staff@example.test", "test", "fixture"), new RegExp(error));
+    assert.equal((await b.otpVerify("id", "123456", "fixture")).ok, false);
+    await b.deviceStart("fixture");
+    assert.equal((await b.devicePoll(code)).status, "shop_unavailable");
+    assert.equal(b.session, null);
+    assert.equal(b.loadSavedSession(), null);
+  }
+  assert.equal(f.calls.some(c => c.path === "/app/pos"), false);
+});
+
+test("clearing an earlier selection restores normal sign-in for the next operator", async t => {
+  const f = fixture(t), b = f.bridge;
+  await b.deviceStart("fixture");
+  b.deviceCancel(code);
+  f.accept = true;
+  assert.equal((await b.signInPassword("next@example.test", "test")).ok, true);
+  assert.deepEqual(f.calls.filter(c => c.path.startsWith("/app/")).map(c => c.path), ["/app/pos"]);
 });
