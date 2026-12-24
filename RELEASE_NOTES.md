@@ -1,11 +1,9 @@
-# caisse.bzh 2.3.3 pour Windows, macOS et Linux
+# caisse.bzh 2.3.4 pour Windows, macOS et Linux
 
-## Connexion à votre boutique
+## Ouvrir la boutique de votre équipe
 
-Dans **Connexion caisse.bzh**, choisissez **Téléphone**. Scannez le QR code ou saisissez le code du poste sur https://caisse.bzh/auth/appareil. Vérifiez la boutique et le code sur votre téléphone, puis choisissez **Autoriser cette caisse**.
+Dans **Connexion caisse.bzh**, choisissez **Lien boutique**. Collez le lien de la caisse fourni par votre équipe, puis choisissez **Utiliser le lien**. Connectez-vous avec votre compte personnel par mot de passe, code SMS ou téléphone.
 
-Quand vous quittez la démonstration, l’application ouvre votre catalogue dans une nouvelle instance de la caisse. Elle vérifie la boutique avant de confirmer la connexion. Si le chargement échoue, vous pouvez réessayer depuis la fenêtre de connexion.
+La caisse vérifie votre accès à la boutique choisie. Vous gardez le rôle prévu par votre équipe. Si la boutique est inaccessible, la caisse vous prévient et vous pouvez corriger le lien.
 
-## À faire aujourd’hui
-
-Pour une commande client reçue, le volet affiche le numéro de commande et indique si l’avis a été envoyé. Cliquez sur la ligne pour retrouver les articles, les couleurs et les tailles dans les commandes client.
+Pour revenir à votre boutique par défaut avant de vous connecter, cliquez sur la boutique sélectionnée puis sur **Retirer**. Sur un poste partagé, déconnectez-vous en fin de service.
