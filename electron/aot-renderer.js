@@ -824,6 +824,14 @@
 
   function mountFrame(model) {
     if (!model || !Array.isArray(model.tree)) return;
+    // Never patch a merchant view onto the demo DOM. This also retires stale
+    // click targets, search timers, scroll offsets and a previous dialog.
+    if (currentModel && (Boolean(currentModel.checkpoint) !== Boolean(model.checkpoint) ||
+        currentModel.identity?.name !== model.identity?.name)) {
+      clearBufferedEdit();
+      prevMainTuple = prevDialogTuple = prismOpener = null;
+      appEl.replaceChildren();
+    }
     currentModel = model;
     splashEl.classList.add("hidden");
 
@@ -1416,9 +1424,12 @@
             email.focus();
             body.querySelector("#m-cancel").onclick = closeModal;
             const submit = async () => {
+              if (btn.disabled) return;
               btn.disabled = true; setErr("");
-              const res = await api.merchantLogin(email.value.trim(), pass.value);
+              btn.textContent = "Ouverture de la boutique…";
+              const res = await api.merchantLogin(email.value.trim(), pass.value).catch(() => null);
               btn.disabled = false;
+              btn.textContent = "Se connecter";
               if (res?.ok) { closeModal(); showToast(`Connecté · ${res.shopName || "caisse.bzh"}`); }
               else setErr(res?.message || res?.error || "E-mail ou mot de passe refusé");
             };

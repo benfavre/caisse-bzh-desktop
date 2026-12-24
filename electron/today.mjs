@@ -1,5 +1,5 @@
 // Only the host chooses routes. The renderer gets counts, short references
-// and the first variant, never a customer record or a merchant credential.
+// and notification status. Product details stay in the order itself.
 const sections = [
   ["web-commandes", "Commandes web à préparer", "/app/pos/online-orders", "/app/web-commandes"],
   ["holds", "Mises de côté", "/app/pos/mises-de-cote"],
@@ -38,7 +38,13 @@ export async function readSection([key, label], shopId, request) {
           const refs = s.refs.filter(r => typeof r === "string" && /^[MRCPD]-\d{1,12}$/.test(r)).slice(0, 3);
           if (refs.length) parts.push(refs.join(", "));
         }
-        if (key === "special-orders" && s.count === 1 && typeof s.variant === "string" && s.variant) parts.push(s.variant.slice(0, 60));
+        if (key === "special-orders" && s.count === 1) {
+          const ref = Array.isArray(s.refs) && s.refs.find(r => typeof r === "string" && /^C-\d{1,12}$/.test(r));
+          parts.length = 0;
+          parts.push(ref ? "Commande " + ref : "Voir la commande");
+          if (s.withoutNotice === 0) parts.push("Avis envoyé");
+          if (s.withoutNotice === 1) parts.push("Avis à envoyer");
+        }
         return { key, label, count: s.count, urgent: !!(s.count && (s.late || s.withoutNotice)),
           hint: !s.count ? "Rien en attente" : parts.join(" · ") || "Ouvrir la liste" };
       }

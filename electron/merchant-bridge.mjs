@@ -238,6 +238,9 @@ export class MerchantBridge {
   }
 
   saveCachedBoot(shopId, summary, boot) {
+    // A renderer or worker can restart while the operator is still signed in.
+    // The OS keyring is only needed across application launches.
+    if (this.session?.shop === shopId) this.session.registerBoot = boot;
     try {
       writeAtomic(this.bootFile, JSON.stringify({ shopId, summary, boot, savedAtMs: Date.now() }));
     } catch (e) {
@@ -335,10 +338,17 @@ export class MerchantBridge {
   }
 
   async restoreCachedForInstantBoot() {
+    const live = this.session;
+    if (live?.ready && live.registerBoot?.shop?.id === live.shop &&
+        live.expiresAtMs > Date.now() + 10_000) {
+      return { boot: { ...this.outbox.recover(live.registerBoot), liveMerchant: true,
+        offlineCached: !!live.offlineCached }, summary: live.summary };
+    }
     const saved = this.loadSavedSession();
     const cached = this.loadCachedBoot();
     if (!saved || !cached) return null;
-    if (saved.shop && saved.shop !== cached.shopId) return null;
+    if ((saved.shop && saved.shop !== cached.shopId) || cached.boot.shop?.id !== cached.shopId ||
+        cached.summary?.shop?.id !== cached.shopId || cached.boot.state?.demo === "shared") return null;
     this.session = {
       cookie: saved.cookie,
       grant: saved.grant || "",
@@ -349,6 +359,7 @@ export class MerchantBridge {
       allowed: new Set((cached.boot?.shops || []).map((x) => x.id).filter(Boolean).concat(cached.shopId)),
       expiresAtMs: saved.expiresAtMs || Date.now() + 28 * 86400_000,
       summary: cached.summary,
+      registerBoot: cached.boot,
       webOrders: cached.boot.ext?.tillopt?.web?.href === "/app/web-commandes",
       ready: true,
       offlineCached: true,

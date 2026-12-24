@@ -154,7 +154,7 @@ jobs:
           release/*.AppImage --appimage-extract > /dev/null
           ln -sfn "$CAISSE_TEST_SANDBOX" squashfs-root/chrome-sandbox
           xvfb-run -a node scripts/test-packaged.mjs squashfs-root/caisse-bzh
-      - name: Upgrade a disposable 2.3.1 installation after an interrupted download
+      - name: Upgrade a disposable 2.3.2 installation after an interrupted download
         if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && (runner.os == 'Windows' || runner.os == 'Linux')
         timeout-minutes: 10
         shell: bash
@@ -162,7 +162,7 @@ jobs:
           WINDOWS_TEST_RUNNER: ${{ runner.environment }}
         run: |
           set -euo pipefail
-          base=https://github.com/benfavre/caisse-bzh-desktop/releases/download/v2.3.1/caisse-bzh-2.3.1
+          base=https://github.com/benfavre/caisse-bzh-desktop/releases/download/v2.3.2/caisse-bzh-2.3.2
           if [[ "$RUNNER_OS" = Windows ]]; then
             curl -fsSL --retry 3 "$base-win-x64.exe" -o stable.exe
             node scripts/test-stable-upgrade.mjs stable.exe

@@ -52,6 +52,7 @@ async function run() {
   await js('Object.defineProperty(navigator, "onLine", { writable: true, value: true }); document.querySelector("#today-open").focus(); document.activeElement.click()');
   const full = 'document.querySelectorAll(".today-row").length === 4';
   await until(full);
+  assert.equal(await js('document.querySelector(".today-row:last-child small").textContent'), "Commande C-0005 · Avis à envoyer");
   await js('document.fonts.ready.then(() => true)');
   for (const [w, h] of [[1024, 600], [720, 480]]) {
     win.setContentSize(w, h);

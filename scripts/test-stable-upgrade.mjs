@@ -20,14 +20,14 @@ if (win) {
 } else assert.equal(process.platform, "linux");
 
 const version = JSON.parse(readFileSync("package.json")).version;
-const stable = "2.3.1";
+const stable = "2.3.2";
 const suffix = win ? "win-x64.exe" : "linux-x86_64.AppImage";
 const source = resolve(process.argv[2]);
 const release = resolve(process.argv[3] || "release");
 const hash = (file, algo = "sha256") => createHash(algo).update(readFileSync(file)).digest(algo === "sha512" ? "base64" : "hex");
 assert.equal(hash(source), win
-  ? "7b58662061a575dfd3f63b487c77b9253ad9edbfe9a11cc2bb04dc0fa3eed95e"
-  : "d3c0476ac2e636a6ff76a9bebd780c357439cc562261692fef263c6daeed056c");
+  ? "789759e49c27627fd5fb4256b5e98378c47ba0f9e15d4e3bf649f0d0a2d7150e"
+  : "f4109b955a66aea3c1a4835664f2f15e0f26d548ed8762be165b748c4e5cd366");
 const feed = win ? "latest.yml" : "latest-linux.yml";
 const manifest = readFileSync(join(release, feed));
 const { path: name, sha512, version: target } = yaml.load(manifest.toString());
